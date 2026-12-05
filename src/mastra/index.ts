@@ -9,7 +9,8 @@ export const mastra = new Mastra({
   agents: { clarifier },
   mcpServers: { bridge },
   server: {
-    host: '127.0.0.1',
+    // Production binds 127.0.0.1 behind Caddy; HOST and PORT come from the environment.
+    host: process.env.HOST || '127.0.0.1',
     port: Number(process.env.PORT) || 4111,
     mcpOptions: { setRequestAuth: setRequestAuthFromHeader },
     apiRoutes: [...dashboardRoutes, evidenceRoute],

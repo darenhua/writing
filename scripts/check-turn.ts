@@ -36,7 +36,9 @@ const t0 = Date.now();
 const result: any = await runTurn(user.id, research);
 const total = Date.now() - t0;
 
-const usage = turnOutput ? (await turnOutput.getFullOutput()).totalUsage : undefined;
+const full = turnOutput ? await turnOutput.getFullOutput() : undefined;
+const usage = full?.totalUsage;
+console.log(`stream reasoning chars: ${(full?.reasoningText ?? '').length}, text chars: ${(full?.text ?? '').length}`);
 const log = (await db.getResearchLog(research.id))!;
 console.log(`model: ${MASTER_MODEL}`);
 console.log(`turn: ${total} ms, ${calls.length} model call(s), status ${result.status}`);

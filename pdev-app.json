@@ -1,0 +1,41 @@
+{
+  "build": "npm ci --include=dev --no-audit --no-fund --loglevel=error && npm run build -- --studio",
+  "allowed_origins": [
+    "https://claude.ai",
+    "https://claude.com"
+  ],
+  "servers": {
+    "mcp": {
+      "port_offset": 0,
+      "start": "/usr/bin/node .mastra/output/index.mjs",
+      "health": "/health",
+      "routes": [
+        {
+          "path": "/mcp",
+          "upstream_path": "/api/mcp/bridge/mcp",
+          "stream": true
+        },
+        {
+          "path": "/health",
+          "origin_check": false
+        }
+      ]
+    },
+    "dashboard": {
+      "port_offset": 1,
+      "start": "/usr/bin/env MASTRA_AUTO_DETECT_URL=true MASTRA_STUDIO_PATH=.mastra/output/studio MASTRA_HIDE_CLOUD_CTA=true MASTRA_TELEMETRY_DISABLED=true /usr/bin/node .mastra/output/index.mjs",
+      "health": "/health",
+      "allowed_origins": [],
+      "routes": [
+        {
+          "path": "/health",
+          "origin_check": false
+        },
+        {
+          "path": "/*",
+          "stream": true
+        }
+      ]
+    }
+  }
+}

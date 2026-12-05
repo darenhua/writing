@@ -26,7 +26,7 @@ async function signIn(c: Context, rawUsername: unknown, next: string) {
     sameSite: 'Lax',
     path: '/',
     maxAge: 60 * 60 * 24 * 90,
-    secure: c.req.url.startsWith('https://'),
+    secure: c.req.url.startsWith('https://') || c.req.header('x-forwarded-proto') === 'https',
   });
   return c.redirect(next, 303);
 }

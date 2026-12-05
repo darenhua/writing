@@ -3,19 +3,20 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-// The build runs from .mastra/output, so a relative path would land there.
-// Default to data/app.db in the checkout root (each worktree slot gets its own),
-// or use DATABASE_URL when it is set.
+// SQLite via libsql. The build runs from .mastra/output, so a relative path would
+// land there. By default the data directory is data/ in the checkout root (each
+// worktree slot gets its own). Without a git checkout (a deployed build), it is
+// data/ under the working directory. DATA_DIR or DATABASE_URL override both.
 function findDataDir(): string {
+  if (process.env.DATA_DIR) return process.env.DATA_DIR;
   let dir = process.cwd();
   while (!existsSync(join(dir, '.git')) && dirname(dir) !== dir) dir = dirname(dir);
-  const data = process.env.DATA_DIR ?? join(dir, 'data');
-  mkdirSync(data, { recursive: true });
-  return data;
+  return join(existsSync(join(dir, '.git')) ? dir : process.cwd(), 'data');
 }
 
 /** Holds app.db and the session secret. */
 export const dataDir = findDataDir();
+mkdirSync(dataDir, { recursive: true });
 
 export const db: Client = createClient({ url: process.env.DATABASE_URL ?? `file:${join(dataDir, 'app.db')}` });
 

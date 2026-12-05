@@ -41,7 +41,7 @@ npm run build    # production build into .mastra/output
 npm start        # run the production build
 ```
 
-The server listens on `127.0.0.1:4111`, or on `$PORT` when it is set. The MCP endpoint is:
+The server listens on `127.0.0.1:4111`, or on `$HOST`/`$PORT` when they are set. The MCP endpoint is:
 
 ```
 http://127.0.0.1:4111/api/mcp/bridge/mcp
@@ -63,21 +63,21 @@ claude plugin install writing@writing-marketplace --config username=<your-userna
 
 Or inside Claude Code: `/plugin marketplace add darenhua/writing`, then `/plugin install writing@writing-marketplace`, which asks for a username. Change it later with `/plugin configure writing@writing-marketplace`.
 
-The plugin connects to `http://127.0.0.1:4111/api/mcp/bridge/mcp`. To use another server, set `WRITING_MCP_URL` in the environment Claude Code starts from. The server must be reachable from the user's machine, so a shared server needs a public HTTPS URL.
+The plugin connects to `http://127.0.0.1:4111/api/mcp/bridge/mcp`. To use another server, set `WRITING_MCP_URL` in the environment Claude Code starts from (for a worktree slot, `http://127.0.0.1:412N/api/mcp/bridge/mcp`). The server must be reachable from the user's machine, so a shared server needs a public HTTPS URL.
 
 Then, in a conversation about your project, run `/writing:clarify`.
 
 ## Accounts
 
-There are no passwords yet. A username is the whole account: 2 to 32 letters, digits, `_` or `-`, matched case-insensitively. The first time a username is used, from Claude Code or the dashboard, the account is created. Everything stored is scoped to that user.
+There are no passwords yet. A username is the whole account: 2 to 32 letters, digits, `_` or `-`, matched case-insensitively. The first time a username is used, from Claude Code or the dashboard, the account is created.
 
-**In Claude Code**, the plugin sends the username from its settings as the `X-Username` header. Without the header (for example, a hand-added MCP server), tools take a `username` argument and Claude asks for it. When both are present the header wins, so a model can't switch accounts by passing another name.
+**Over MCP**, the plugin sends the username from its settings as the `X-Username` header, and `server.mcpOptions.setRequestAuth` turns it into the request's auth info. Without the header (for example, a hand-added MCP server), tools take a `username` argument and Claude asks for it. When both are present the header wins, so a model can't switch accounts by passing another name.
 
-**In the browser**, `/login` takes a username and sets a signed session cookie (HMAC over the user id, 90 days). `/dashboard` lists that user's clarifications. Each clarification page shows the five fields, the report and the research trace (see Tables). Tools return sign-in links of the form `/login?username=<name>&next=/dashboard/...`, so one click opens the right page. That's no weaker than the form, since the form needs only the username too.
+**In the browser**, `/login` takes a username and sets a signed session cookie: an HMAC over the user id, valid for 90 days. `/dashboard` shows that account; it lists that user's clarifications, each with its research trace. `whoami` returns a one-click sign-in link (`/login?username=<name>&next=/dashboard`). That's no weaker than the form, since the form only needs the username too.
 
-Since a username is all it takes, anyone who knows yours can see your clarifications. Keep the server bound to localhost, or private, until there's real auth.
+Since a username is all it takes, anyone who knows yours can act as you. Treat this as identification, not authentication, until real auth (OAuth) lands.
 
-Data lives in SQLite at `data/app.db` in the checkout root, so each worktree slot has its own, alongside a generated `data/session-secret`. Override with `DATABASE_URL`, `DATA_DIR` and `SESSION_SECRET`. Set `PUBLIC_URL` when people reach the dashboard through a proxy, so links point at it.
+Data lives in SQLite at `data/app.db` in the checkout root, so each worktree slot has its own, next to a generated `data/session-secret`. A build with no git checkout uses `data/` under its working directory. Override with `DATABASE_URL`, `DATA_DIR` and `SESSION_SECRET`. Set `PUBLIC_URL` to the address people open the dashboard at, so sign-in links point there.
 
 ## The research agent
 
@@ -131,7 +131,22 @@ npm run smoke
 - `npm run test:agent` runs the full clarification loop in-process with a scripted fake model and a throwaway database. It checks the trace, evidence, statuses and user isolation, and needs no API key or server.
 - `npm run seed:demo` adds a demo clarification for user `demo` and prints its dashboard link.
 
-`npm run smoke` checks the auth flow with Mastra's MCP client: a header creates a user, the same name returns the same user regardless of case, an argument works without a header, the header beats the argument, and a call with neither fails with a message telling Claude what to do.
+`npm run smoke` checks the auth flow end to end against the running server (set `PORT` for a slot):
+
+- Over MCP:
+  - the header creates a user
+  - the same name in any case returns the same user
+  - an argument works without the header
+  - the header beats the argument
+  - a call with neither fails with a message telling Claude what to do
+- In the browser:
+  - signed-out redirect
+  - bad usernames rejected
+  - login reaches the same account as MCP
+  - the one-click link works
+  - redirects never leave the site
+  - a forged cookie is refused
+  - logout clears the session
 
 ## MCP Inspector
 
@@ -168,17 +183,20 @@ src/mastra/
 .claude-plugin/       marketplace.json
 plugin/               the Claude Code plugin: plugin.json, .mcp.json, skills/clarify, agents/clarifier.md, bin/writing-chat
 scripts/              smoke test, agent loop test with a fake model, demo seed
-scripts/smoke.ts    auth flow test with an MCP client
 data/app.db         the database (git-ignored)
 ```
 
+## Production
+
+Production runs on the shared pdev apps host behind Caddy, at `https://mcp.writing.52-8-99-85.sslip.io/mcp` (the older `https://mcp.52-8-99-85.sslip.io/mcp` still works). Its admin dashboard (Mastra Studio) is at `https://dashboard.writing.52-8-99-85.sslip.io/`, with no login. The manual **Release** workflow deploys both. `pdev-app.json` tells the host how to build, run and publish the server. See [infra/README.md](infra/README.md).
+
 ## Not done yet
 
-- Real auth: usernames aren't verified, so anyone who can reach the server can act as any user. Keep it bound to localhost.
+- Real auth: usernames identify people but aren't verified, so the public `/mcp` endpoint is still effectively unauthenticated. Next: OAuth per the MCP authorization spec.
+- Production routes only `/mcp` and `/health` on the MCP host, so `/login` and `/dashboard` are reachable only through the dashboard host, where Mastra Studio also lives. Give them a route of their own before sharing sign-in links.
+- Production storage: the server writes SQLite under `data/`. On the host, set `DATA_DIR` (or `DATABASE_URL`) to a path that survives deploys, or move to the Postgres database the deploy already provides.
 - A run with a real model: the agent loop is only tested with a scripted fake model so far.
 - Research runs per field (the schema allows it).
-- TLS and a public URL, for example with Caddy.
-- A systemd service.
 
 ## Worktree slots
 
