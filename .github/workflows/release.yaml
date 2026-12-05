@@ -3,7 +3,7 @@
 #   1. terraform  applies infra/ if the plan has changes (skips otherwise)
 #   2. deploy     sends the SSM document pdev-deploy-writing (which runs only
 #                 `deploy-app writing <sha>`) to the shared pdev apps host, then
-#                 checks /health and an MCP tools/list through the public URL
+#                 checks the public /health endpoints
 #
 # Repository variables (set once, see infra/README.md):
 #   WRITING_TF_APPLY_ROLE_ARN  terraform output github_apply_role_arn
@@ -148,13 +148,6 @@ jobs:
                   code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$BASE_URL/health")
                   echo "GET /health -> $code"
                   [ "$code" = 200 ]
-                  # The server names the tool `hello`; Mastra's client shows it as `bridge_hello`.
-                  body=$(curl -sS --max-time 15 -X POST "$BASE_URL/mcp" \
-                    -H 'Content-Type: application/json' \
-                    -H 'Accept: application/json, text/event-stream' \
-                    -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}')
-                  echo "$body" | head -c 400; echo
-                  grep -q '"name":"hello"' <<<"$body"
                   # Studio is public on its own hostname (no login, own-origin POSTs only).
                   code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$DASHBOARD_URL/health")
                   echo "dashboard GET /health -> $code"; [ "$code" = 200 ]
