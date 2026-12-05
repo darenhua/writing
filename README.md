@@ -1,0 +1,74 @@
+# writing
+
+A hello world MCP server built with [Mastra](https://mastra.ai). It exposes one tool, `hello`, over Streamable HTTP.
+
+## Requirements
+
+- Node 22 or later
+
+## Setup
+
+```sh
+npm install
+```
+
+## Run
+
+```sh
+npm run dev      # dev server with file watching and the Mastra playground
+npm run build    # production build into .mastra/output
+npm start        # run the production build
+```
+
+The server listens on `127.0.0.1:4111`. The MCP endpoint is:
+
+```
+http://127.0.0.1:4111/api/mcp/bridge/mcp
+```
+
+Clients see the tool as `bridge_hello`. Its input is `{ "name": string }`, with `name` defaulting to `"world"`, and it returns `{ "message": "Hello, <name>!" }`.
+
+## Test
+
+With the server running:
+
+```sh
+npm run smoke
+```
+
+This connects with Mastra's MCP client, lists the tools and calls `hello`.
+
+## MCP Inspector
+
+The server speaks the 2026-07-28 MCP spec. It also has `legacy: 'stateless'` turned on, so 2025-era clients such as MCP Inspector, VS Code and Cursor can list and call tools.
+
+From the command line:
+
+```sh
+npx @modelcontextprotocol/inspector --cli http://127.0.0.1:4111/api/mcp/bridge/mcp \
+  --transport http --method tools/call --tool-name hello --tool-arg name=world
+```
+
+To use the web UI on a remote box, tunnel its ports from your laptop:
+
+```sh
+ssh -L 6274:localhost:6274 -L 6277:localhost:6277 ubuntu@<host>
+```
+
+Run `npx @modelcontextprotocol/inspector` on the box, then open the printed URL, including its token, on your laptop. Choose **Streamable HTTP**, enter the endpoint above, and click **Connect**.
+
+## Layout
+
+```
+src/mastra/
+  index.ts          Mastra instance; registers the MCP server
+  mcp/bridge.ts     MCPServer that exposes only the listed tools
+  tools/hello.ts    the hello tool
+scripts/smoke.ts    end-to-end test with an MCP client
+```
+
+## Not done yet
+
+- Auth: there is no `server.auth`, so keep the server bound to localhost.
+- TLS and a public URL, for example with Caddy.
+- A systemd service.
