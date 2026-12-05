@@ -89,5 +89,6 @@ aws ssm start-session --profile pdev-admin --region us-west-1 --target "$ID"
   (the local libsql file) and `POSTGRES_URL`, which comes from the
   `DATABASE_URL` key of the secret `pdev/writing/database`. `PORT` and `HOST`
   come from the systemd unit.
-- App users cannot reach the instance metadata service, so writing's code has
-  no AWS credentials. Only root uses the host role, for secrets and deploys.
+- App users cannot reach the instance metadata service or Caddy's admin API,
+  so writing's code has no AWS credentials and cannot rewrite the proxy. Only
+  root uses the host role, for secrets and deploys.
