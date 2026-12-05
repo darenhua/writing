@@ -1,6 +1,17 @@
-import { FIELDS, type Clarification, type Evidence, type Field, type ResearchEvent, type ResearchLog, type User } from '../db';
+import {
+  FIELDS,
+  type Clarification,
+  type Evidence,
+  type Field,
+  type ResearchEvent,
+  type ResearchListItem,
+  type ResearchLog,
+  type User,
+} from '../db';
 
 // The user dashboard: plain server-rendered HTML, no client JavaScript, no colors.
+// A sidebar links to /stories (clarifications) and /research (research runs),
+// plus a login or logout button.
 
 export const esc = (v: unknown) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -16,56 +27,103 @@ export const FIELD_LABELS: Record<Field, string> = {
 export const isField = (v: unknown): v is Field => typeof v === 'string' && (FIELDS as readonly string[]).includes(v);
 
 const css = `
-body{max-width:760px;margin:0 auto;padding:16px;font-family:system-ui,sans-serif;line-height:1.5}
+body{margin:0;font-family:system-ui,sans-serif;line-height:1.5}
+.layout{display:flex;min-height:100vh}
+nav{width:170px;flex:none;border-right:1px solid;padding:16px;box-sizing:border-box}
+nav a{display:block;margin:0 0 8px}nav a.on{font-weight:bold}
+nav form{margin-top:24px}nav .who{font-size:13px;margin:24px 0 4px}nav .who + form{margin-top:0}
+main{flex:1;min-width:0;max-width:820px;padding:16px;box-sizing:border-box}
+@media (max-width:640px){.layout{display:block}nav{width:auto;border-right:0;border-bottom:1px solid}
+  nav a{display:inline;margin-right:12px}nav form,nav .who{display:inline;margin:0 0 0 12px}}
 table{border-collapse:collapse;width:100%}th,td{border:1px solid;padding:6px 8px;text-align:left;vertical-align:top}
-td:first-child{white-space:nowrap}pre,blockquote{white-space:pre-wrap;overflow-wrap:anywhere}
-blockquote{margin:6px 0 6px 16px;padding-left:10px;border-left:2px solid}
-pre{font-size:13px}.log li{margin:10px 0}.small{font-size:13px}
+td.label{white-space:nowrap}pre,blockquote,.msg-body{white-space:pre-wrap;overflow-wrap:anywhere}
+pre{font-size:13px;margin:4px 0}.small{font-size:13px}
+.chat{margin:12px 0}.msg{border:1px solid;padding:8px 10px;margin:10px 0;max-width:80%}
+.msg.agent{margin-right:auto}.msg.you{margin-left:auto}.who-line{font-size:13px;font-weight:bold;margin-bottom:4px}
+.quote{border:1px solid;border-left-width:4px;padding:6px 8px;margin:8px 0 0}
+.aside{font-size:13px;margin:6px 0}.note{font-size:13px;font-style:italic;text-align:center;margin:10px 0}
 `;
 
-export function page(title: string, body: string, user?: User | null): string {
-  const nav = user
-    ? `<div class="small">Signed in as <b>${esc(user.username)}</b>.
-       <a href="/dashboard">Your clarifications</a> ·
-       <form method="post" action="/logout" style="display:inline"><button>Log out</button></form></div><hr>`
-    : '';
+export type Section = 'stories' | 'research' | null;
+
+export function page(title: string, body: string, opts: { user?: User | null; section?: Section; path?: string } = {}): string {
+  const link = (href: string, label: string, s: Section) =>
+    `<a href="${href}"${opts.section === s ? ' class="on"' : ''}>${label}</a>`;
+  const account = opts.user
+    ? `<div class="who">${esc(opts.user.username)}</div>
+       <form method="post" action="/logout"><button>Log out</button></form>`
+    : `<form method="get" action="/login"><input type="hidden" name="next" value="${esc(opts.path ?? '/stories')}"><button>Log in</button></form>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${css}</style></head>
-<body>${nav}${body}</body></html>`;
+<body><div class="layout"><nav>${link('/stories', 'Stories', 'stories')}${link('/research', 'Research', 'research')}${account}</nav>
+<main>${body}</main></div></body></html>`;
 }
 
+/** Just one input: type a username and press Enter. */
 export function loginPage(opts: { error?: string; username?: string; next?: string }): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Log in · Writing</title>
+<style>body{font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:90vh;margin:0}
+input{font:inherit;padding:8px 10px;width:240px}p{font-size:13px}</style></head>
+<body><form method="post" action="/login">
+  <input type="hidden" name="next" value="${esc(opts.next ?? '/stories')}">
+  <input type="text" name="username" value="${esc(opts.username)}" placeholder="username" aria-label="Username"
+    autofocus required pattern="[A-Za-z0-9_\-]{2,32}" autocomplete="username">
+</form>${opts.error ? `<p>${esc(opts.error)}</p>` : ''}</body></html>`;
+}
+
+// ---------- stories ----------
+
+export function storiesPage(user: User, stories: Clarification[], runs: ResearchListItem[]): string {
+  const runCount = (id: number) => runs.filter((r) => r.clarification_id === id).length;
+  const rows = stories
+    .map(
+      (c) => `<tr><td><a href="/stories/${c.id}">${esc(c.title)}</a></td><td>${esc(c.status)}</td>
+        <td>${runCount(c.id)}</td><td>${esc(c.updated_at)} UTC</td></tr>`,
+    )
+    .join('');
   return page(
-    'Sign in · Writing',
-    `<h1>Writing</h1>
-     <p>Type your username to see your clarifications. Use the same username as in the Claude Code plugin.
-        A new username creates an account.</p>
-     ${opts.error ? `<p><b>${esc(opts.error)}</b></p>` : ''}
-     <form method="post" action="/login">
-       <input type="hidden" name="next" value="${esc(opts.next ?? '/dashboard')}">
-       <label>Username <input type="text" name="username" value="${esc(opts.username)}" autofocus required
-         pattern="[A-Za-z0-9_\\-]{2,32}" autocomplete="username"></label>
-       <button>Continue</button>
-     </form>
-     <p class="small">There are no passwords yet: anyone who knows a username can open its dashboard.</p>`,
+    'Stories · Writing',
+    `<h1>Stories</h1>
+     ${
+       stories.length
+         ? `<table><tr><th>Story</th><th>Status</th><th>Research runs</th><th>Updated</th></tr>${rows}</table>`
+         : `<p>No stories yet. In Claude Code, run <code>/writing:clarify</code> in a conversation about your project.</p>`
+     }`,
+    { user, section: 'stories' },
   );
 }
 
-export function dashboardPage(user: User, clarifications: Clarification[]): string {
-  const rows = clarifications
+export function storyPage(user: User, c: Clarification, logs: ResearchLog[]): string {
+  const latest = logs[logs.length - 1];
+  const count = (f: Field) => logs.reduce((n, l) => n + l.events.filter((e) => e.field === f).length, 0);
+  const why = (f: Field) =>
+    latest && count(f) ? `<br><a class="small" href="/research/${latest.research.id}?field=${f}">Why (${count(f)})</a>` : '';
+  const rows = FIELDS.map(
+    (f) => `<tr><td class="label"><b>${FIELD_LABELS[f]}</b>${why(f)}</td>
+      <td>${c[f] ? esc(c[f]).replace(/\n/g, '<br>') : '<i>Not established yet</i>'}</td></tr>`,
+  ).join('');
+  const runRows = logs
     .map(
-      (c) => `<tr><td><a href="/dashboard/clarifications/${c.id}">${esc(c.title)}</a></td>
-        <td>${esc(c.status)}</td><td>${esc(c.updated_at)} UTC</td></tr>`,
+      (l) => `<tr><td><a href="/research/${l.research.id}">Run ${l.research.id}</a></td>
+        <td>${l.research.field ? FIELD_LABELS[l.research.field] : 'All fields'}</td><td>${esc(l.research.status)}</td>
+        <td>${l.events.length}</td><td>${esc(l.research.created_at)} UTC</td></tr>`,
     )
     .join('');
-  const body = clarifications.length
-    ? `<table><tr><th>Clarification</th><th>Status</th><th>Updated</th></tr>${rows}</table>`
-    : `<p>No clarifications yet. In Claude Code, run <code>/writing:clarify</code> in a conversation about your project.</p>`;
   return page(
-    'Your clarifications · Writing',
-    `<h1>Your clarifications</h1>
-     <p class="small">Account <b>${esc(user.username)}</b>, created ${esc(user.created_at)} UTC.</p>${body}`,
-    user,
+    `${c.title} · Stories`,
+    `<p class="small"><a href="/stories">Stories</a> / ${esc(c.title)}</p>
+     <h1>${esc(c.title)}</h1>
+     <p class="small">Status: ${esc(c.status)}. Created ${esc(c.created_at)} UTC.</p>
+     <table>${rows}</table>
+     ${c.report ? `<h2>Report as presented</h2>${renderMarkdown(c.report)}` : ''}
+     <h2>Research</h2>
+     ${
+       logs.length
+         ? `<table><tr><th>Run</th><th>Covers</th><th>Status</th><th>Log entries</th><th>Started</th></tr>${runRows}</table>`
+         : '<p>No research yet.</p>'
+     }`,
+    { user, section: 'stories' },
   );
 }
 
@@ -131,10 +189,30 @@ export function renderMarkdown(src: string): string {
   }
   flush();
   return out.join('\n');
-}
-// ---------- research log ----------
+}// ---------- research ----------
 
-function parseData(raw: string | null): { name?: string; args?: unknown; result?: unknown } {
+export function researchListPage(user: User, runs: ResearchListItem[]): string {
+  const rows = runs
+    .map(
+      (r) => `<tr><td><a href="/research/${r.id}">Run ${r.id}</a></td>
+        <td><a href="/stories/${r.clarification_id}">${esc(r.story_title)}</a></td>
+        <td>${r.field ? FIELD_LABELS[r.field] : 'All fields'}</td><td>${esc(r.status)}</td>
+        <td>${r.rounds}</td><td>${r.evidence}</td><td>${esc(r.created_at)} UTC</td></tr>`,
+    )
+    .join('');
+  return page(
+    'Research · Writing',
+    `<h1>Research</h1>
+     ${
+       runs.length
+         ? `<table><tr><th>Run</th><th>Story</th><th>Covers</th><th>Status</th><th>Rounds</th><th>Quotes</th><th>Started</th></tr>${rows}</table>`
+         : '<p>No research yet.</p>'
+     }`,
+    { user, section: 'research' },
+  );
+}
+
+function parseData(raw: string | null): Record<string, unknown> {
   if (!raw) return {};
   try {
     const v = JSON.parse(raw);
@@ -145,43 +223,44 @@ function parseData(raw: string | null): { name?: string; args?: unknown; result?
 }
 
 const json = (v: unknown) => esc(JSON.stringify(v, null, 2));
-const fieldTag = (f: Field | null) => (f ? ` [${FIELD_LABELS[f]}]` : '');
+const fieldTag = (f: Field | null) => (f ? ` · ${FIELD_LABELS[f]}` : '');
 
 function quote(e: Evidence): string {
   const who = e.message_role === 'user' ? 'You said' : 'Claude said';
-  const when = e.message_timestamp ? `, ${esc(e.message_timestamp)}` : '';
-  return `<blockquote><span class="small">${who}${when} (session ${esc(e.session_id.slice(0, 8))}):</span>
-${esc(e.content)}</blockquote>`;
+  return `<div class="quote"><div class="small">${who}${e.message_timestamp ? `, ${esc(e.message_timestamp)}` : ''}
+    (session ${esc(e.session_id.slice(0, 8))})</div><div class="msg-body">${esc(e.content)}</div></div>`;
 }
 
-function renderEvent(e: ResearchEvent, log: ResearchLog, results: Map<number, ResearchEvent>): string {
+function chatItem(e: ResearchEvent, log: ResearchLog, results: Map<number, ResearchEvent>): string {
   if (e.actor === 'user_agent') {
-    const qid = (parseData(e.data) as { question_id?: number }).question_id;
+    const qid = parseData(e.data).question_id;
     const quotes = log.evidence.filter((ev) => ev.event_id === e.id).map(quote).join('');
-    return `<li><b>Your Claude</b>${qid ? ` (answering #${qid})` : ''}:<br>${esc(e.content)}${quotes}</li>`;
+    return `<div class="msg you"><div class="who-line">Your Claude${qid ? ` · answering #${esc(qid)}` : ''}</div>
+      <div class="msg-body">${esc(e.content)}</div>${quotes}</div>`;
   }
-  if (e.actor === 'system') return `<li><i>Note: ${esc(e.content)}</i></li>`;
+  if (e.actor === 'system') return `<div class="note">${esc(e.content)}</div>`;
   switch (e.kind) {
     case 'reasoning':
-      return `<li><details><summary>Research agent thinking</summary><pre>${esc(e.content)}</pre></details></li>`;
+      return `<details class="aside"><summary>Research agent thinking</summary><pre>${esc(e.content)}</pre></details>`;
     case 'question':
-      return `<li><b>Research agent asks #${e.id}</b>${esc(fieldTag(e.field))}:<br>${esc(e.content)}</li>`;
+      return `<div class="msg agent"><div class="who-line">Research agent asks #${e.id}${esc(fieldTag(e.field))}</div>
+        <div class="msg-body">${esc(e.content)}</div></div>`;
     case 'tool_call': {
       const call = parseData(e.data);
-      const result = results.get(e.id);
-      const r = result ? parseData(result.data) : null;
-      return `<li class="small"><details><summary>Tool: ${esc(call.name ?? e.content)}${esc(fieldTag(e.field))}${
-        r ? (result!.content === 'error' ? ' (error)' : '') : ''
-      }</summary><pre>args: ${json(call.args)}${r ? `\nresult: ${json(r.result)}` : ''}</pre></details></li>`;
+      const res = results.get(e.id);
+      const r = res ? parseData(res.data) : null;
+      return `<details class="aside"><summary>Tool: ${esc(call.name ?? e.content)}${esc(fieldTag(e.field))}${
+        res?.content === 'error' ? ' (error)' : ''
+      }</summary><pre>args: ${json(call.args)}${r ? `\nresult: ${json(r.result)}` : ''}</pre></details>`;
     }
     case 'tool_result':
       return ''; // shown with its call
     default:
-      return `<li><b>Research agent</b>:<br>${esc(e.content)}</li>`;
+      return `<div class="msg agent"><div class="who-line">Research agent</div><div class="msg-body">${esc(e.content)}</div></div>`;
   }
 }
 
-function renderRun(log: ResearchLog, filter: Field | null, n: number): string {
+export function researchPage(user: User, c: Clarification, log: ResearchLog, filter: Field | null): string {
   // Pair each tool result with the call just before it.
   const results = new Map<number, ResearchEvent>();
   let lastCall: ResearchEvent | null = null;
@@ -191,27 +270,18 @@ function renderRun(log: ResearchLog, filter: Field | null, n: number): string {
   }
   const events = filter ? log.events.filter((e) => e.field === filter) : log.events;
   const unattached = log.evidence.filter((e) => e.event_id === null);
-  return `<h3>Research run ${n} (${esc(log.research.status)}, started ${esc(log.research.created_at)} UTC)</h3>
-    <ol class="log">${events.map((e) => renderEvent(e, log, results)).join('') || '<li>No events.</li>'}</ol>
-    ${!filter && unattached.length ? `<h4>Evidence not attached to an answer</h4>${unattached.map(quote).join('')}` : ''}`;
-}
-
-export function clarificationPage(user: User, c: Clarification, logs: ResearchLog[], filter: Field | null = null): string {
-  const counts = (f: Field) => logs.reduce((n, l) => n + l.events.filter((e) => e.field === f).length, 0);
-  const rows = FIELDS.map(
-    (f) => `<tr><td><b>${FIELD_LABELS[f]}</b>${
-      counts(f) ? `<br><a class="small" href="?field=${f}#research">${counts(f)} log entries</a>` : ''
-    }</td><td>${c[f] ? esc(c[f]).replace(/\n/g, '<br>') : '<i>Not established yet</i>'}</td></tr>`,
-  ).join('');
+  const r = log.research;
   return page(
-    `${c.title} · Writing`,
-    `<h1>${esc(c.title)}</h1>
-     <p class="small">Status: ${esc(c.status)}. Created ${esc(c.created_at)} UTC.</p>
-     <table>${rows}</table>
-     ${c.report ? `<details><summary>Report as presented</summary>${renderMarkdown(c.report)}</details>` : ''}
-     <h2 id="research">Research log</h2>
-     ${filter ? `<p class="small">Showing only ${FIELD_LABELS[filter]}. <a href="?#research">Show everything</a></p>` : ''}
-     ${logs.length ? logs.map((l, i) => renderRun(l, filter, i + 1)).join('') : '<p>No research yet.</p>'}`,
-    user,
+    `Run ${r.id} · Research`,
+    `<p class="small"><a href="/research">Research</a> / Run ${r.id}</p>
+     <h1>Run ${r.id}</h1>
+     <p class="small">For <a href="/stories/${c.id}">${esc(c.title)}</a> · ${r.field ? FIELD_LABELS[r.field] : 'all fields'} ·
+       ${esc(r.status)} · started ${esc(r.created_at)} UTC</p>
+     <p class="small">Field: ${[`<a href="/research/${r.id}">${filter ? 'All' : '<b>All</b>'}</a>`,
+       ...FIELDS.map((f) => `<a href="/research/${r.id}?field=${f}">${filter === f ? `<b>${FIELD_LABELS[f]}</b>` : FIELD_LABELS[f]}</a>`),
+     ].join(' · ')}</p>
+     <div class="chat">${events.map((e) => chatItem(e, log, results)).join('') || '<p>Nothing logged for this field.</p>'}</div>
+     ${!filter && unattached.length ? `<h2>Quotes not attached to an answer</h2>${unattached.map(quote).join('')}` : ''}`,
+    { user, section: 'research' },
   );
 }

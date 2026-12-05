@@ -45,6 +45,6 @@ export function publicUrl(): string {
 }
 
 /** A link that signs the user in to the dashboard. With username-only accounts this is no weaker than the login form. */
-export function dashboardLink(username: string, path = '/dashboard'): string {
+export function dashboardLink(username: string, path = '/stories'): string {
   return `${publicUrl()}/login?username=${encodeURIComponent(username)}&next=${encodeURIComponent(path)}`;
 }
