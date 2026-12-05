@@ -1,7 +1,7 @@
 {
   "name": "writing",
-  "version": "0.1.0",
-  "description": "Connects Claude Code to the writing server with your username. Clarifications of your hackathon project come next.",
+  "version": "0.2.0",
+  "description": "Turn your Claude Code conversation about a hackathon project into a clear clarification of who it's for, what it solves and how.",
   "author": {
     "name": "darenhua"
   },

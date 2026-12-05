@@ -1,10 +1,10 @@
 import { registerApiRoute } from '@mastra/core/server';
 import type { Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { getOrCreateUser, getUserById } from '../db';
+import { getClarificationDetail, getOrCreateUser, getUserById, listClarifications } from '../db';
 import { USERNAME_PATTERN, USERNAME_RULE } from '../identity';
 import { SESSION_COOKIE, readSession, sessionValue } from '../session';
-import { dashboardPage, loginPage } from './html';
+import { clarificationPage, dashboardPage, isField, loginPage } from './html';
 
 // Only redirect within the dashboard, never to another site.
 const safeNext = (next: unknown) =>
@@ -62,7 +62,18 @@ export const dashboardRoutes = [
     handler: async (c) => {
       const user = await currentUser(c);
       if (!user) return c.redirect('/login', 303);
-      return c.html(dashboardPage(user));
+      return c.html(dashboardPage(user, await listClarifications(user.id)));
+    },
+  }),
+  registerApiRoute('/dashboard/clarifications/:id', {
+    method: 'GET',
+    handler: async (c) => {
+      const user = await currentUser(c);
+      if (!user) return c.redirect(`/login?next=${encodeURIComponent(c.req.path)}`, 303);
+      const found = /^\d+$/.test(c.req.param('id')) ? await getClarificationDetail(user.id, Number(c.req.param('id'))) : null;
+      if (!found) return c.html(dashboardPage(user, await listClarifications(user.id)), 404);
+      const field = c.req.query('field');
+      return c.html(clarificationPage(user, found.clarification, found.logs, isField(field) ? field : null));
     },
   }),
 ];
