@@ -24,6 +24,7 @@ locals {
   host_domain = nonsensitive(data.aws_ssm_parameter.platform["apps_host_domain"].value)
 
   # deploy-app publishes server <s> of project <p> at <s>.<p>.<domain>.
-  hostname = "mcp.${local.name}.${local.host_domain}"
-  base_url = "https://${local.hostname}"
+  hostname      = "mcp.${local.name}.${local.host_domain}"
+  base_url      = "https://${local.hostname}"
+  dashboard_url = "https://dashboard.${local.name}.${local.host_domain}"
 }

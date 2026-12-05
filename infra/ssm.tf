@@ -5,11 +5,20 @@
 resource "aws_ssm_parameter" "servers" {
   name = "/pdev/projects/${local.name}/servers"
   type = "String"
-  value = jsonencode([{
-    name   = "mcp"
-    url    = "${local.base_url}/mcp"
-    health = "${local.base_url}/health"
-  }])
+  value = jsonencode([
+    {
+      name   = "mcp"
+      url    = "${local.base_url}/mcp"
+      health = "${local.base_url}/health"
+    },
+    {
+      # Mastra Studio behind Caddy basic auth (user daren, password in
+      # Secrets Manager pdev/writing/dashboard); /health stays public.
+      name   = "dashboard"
+      url    = "${local.dashboard_url}/"
+      health = "${local.dashboard_url}/health"
+    },
+  ])
 }
 
 resource "aws_ssm_parameter" "database" {

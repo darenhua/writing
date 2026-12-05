@@ -105,10 +105,13 @@ jobs:
                     echo "::error::invalid ref: $REF"; exit 1
                   fi
                   instance_id=$(aws ssm get-parameter --name /pdev/platform/apps_host_instance_id --query Parameter.Value --output text)
-                  health=$(aws ssm get-parameter --name /pdev/projects/writing/servers --query Parameter.Value --output text | jq -r '.[0].health')
+                  servers=$(aws ssm get-parameter --name /pdev/projects/writing/servers --query Parameter.Value --output text)
+                  mcp_health=$(jq -r '.[] | select(.name == "mcp") | .health' <<<"$servers")
+                  dashboard_health=$(jq -r '.[] | select(.name == "dashboard") | .health' <<<"$servers")
                   echo "ref=$REF" >> "$GITHUB_OUTPUT"
                   echo "instance_id=$instance_id" >> "$GITHUB_OUTPUT"
-                  echo "base_url=${health%/health}" >> "$GITHUB_OUTPUT"
+                  echo "base_url=${mcp_health%/health}" >> "$GITHUB_OUTPUT"
+                  echo "dashboard_url=${dashboard_health%/health}" >> "$GITHUB_OUTPUT"
 
             - name: Deploy over SSM (pdev-deploy-writing)
               env:
@@ -136,9 +139,10 @@ jobs:
                   echo "status: $status"
                   [ "$status" = Success ]
 
-            - name: Verify public endpoint
+            - name: Verify public endpoints
               env:
                   BASE_URL: ${{ steps.target.outputs.base_url }}
+                  DASHBOARD_URL: ${{ steps.target.outputs.dashboard_url }}
                   REF: ${{ steps.target.outputs.ref }}
               run: |
                   code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$BASE_URL/health")
@@ -151,8 +155,19 @@ jobs:
                     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}')
                   echo "$body" | head -c 400; echo
                   grep -q '"name":"hello"' <<<"$body"
+                  # Studio: health is public; everything else needs credentials.
+                  # CI cannot read the password, so it checks the lock, not the key.
+                  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$DASHBOARD_URL/health")
+                  echo "dashboard GET /health -> $code"; [ "$code" = 200 ]
+                  for path in / /api/agents; do
+                    code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$DASHBOARD_URL$path")
+                    echo "dashboard GET $path without credentials -> $code"; [ "$code" = 401 ]
+                  done
+                  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$BASE_URL/api/agents")
+                  echo "mcp GET /api/agents -> $code"; [ "$code" = 404 ]
                   {
                     echo '### Deployed'
                     echo "- ref: \`$REF\`"
                     echo "- MCP: $BASE_URL/mcp"
+                    echo "- Dashboard: $DASHBOARD_URL/ (basic auth; password in pdev/writing/dashboard)"
                   } >> "$GITHUB_STEP_SUMMARY"
