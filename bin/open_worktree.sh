@@ -12,5 +12,5 @@ PROFILE="$HOME/.cache/writing-chrome/$WORKTREE_NAME"
 mkdir -p "$PROFILE"
 DISPLAY="${DISPLAY:-:99}" setsid "$CHROME" --user-data-dir="$PROFILE" \
     --remote-debugging-port="$CHROME_DEBUG_PORT" --no-first-run --no-default-browser-check \
-    "http://localhost:$DASHBOARD_PORT" >/dev/null 2>&1 < /dev/null &
-echo "Opened $WORKTREE_NAME in VM Chrome (debug port $CHROME_DEBUG_PORT): http://localhost:$DASHBOARD_PORT"
+    "http://127.0.0.1:$DASHBOARD_PORT" >/dev/null 2>&1 < /dev/null &
+echo "Opened $WORKTREE_NAME in VM Chrome (debug port $CHROME_DEBUG_PORT): http://127.0.0.1:$DASHBOARD_PORT"

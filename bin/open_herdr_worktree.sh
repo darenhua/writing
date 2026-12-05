@@ -13,7 +13,7 @@ ROOT_TAB=$(jq -er '.result.tab.tab_id' <<<"$OPEN")
 ROOT_PANE=$(jq -er '.result.root_pane.pane_id' <<<"$OPEN")
 hd workspace report-metadata "$WS" --source writing-dev \
     --token "instance=$INSTANCE_ID" \
-    --token "studio=http://localhost:$DASHBOARD_PORT" \
+    --token "studio=http://127.0.0.1:$DASHBOARD_PORT" \
     --token "mcp=$MCP_URL" >/dev/null
 
 PANES=$(hd pane list --workspace "$WS")
@@ -33,7 +33,7 @@ if [ "$(jq '.result.panes | length' <<<"$PANES")" -eq 1 ]; then
 
   writing · $WORKTREE_NAME
   Branch:   $BRANCH
-  Studio:   http://localhost:$DASHBOARD_PORT
+  Studio:   http://127.0.0.1:$DASHBOARD_PORT
   MCP:      $MCP_URL
   Smoke:    PORT=$DASHBOARD_PORT npm run smoke
 
@@ -55,4 +55,4 @@ if ! port_open "$DASHBOARD_PORT"; then
         echo "Warning: custom layout with no services pane; run bin/start_worktree.sh $WORKTREE_NAME yourself."
     fi
 fi
-echo "Herdr worktree ready: $WORKTREE_NAME  studio=http://localhost:$DASHBOARD_PORT  mcp=$MCP_URL"
+echo "Herdr worktree ready: $WORKTREE_NAME  studio=http://127.0.0.1:$DASHBOARD_PORT  mcp=$MCP_URL"

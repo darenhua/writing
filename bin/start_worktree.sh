@@ -5,5 +5,5 @@ source "$(dirname "${BASH_SOURCE[0]}")/worktree-lib.sh"
 [ $# -eq 1 ] || { echo "Usage: $0 <name>"; exit 1; }
 valid_name "$1"; load_instance "$1"
 cd "$WORKTREE_PATH"
-echo "$WORKTREE_NAME: studio http://localhost:$DASHBOARD_PORT  mcp $MCP_URL"
+echo "$WORKTREE_NAME: studio http://127.0.0.1:$DASHBOARD_PORT  mcp $MCP_URL"
 PORT="$DASHBOARD_PORT" exec npm run dev
