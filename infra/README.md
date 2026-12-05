@@ -8,6 +8,9 @@ stack only registers writing on it.
 ```
 client ──https──▶ Caddy :443 ── mcp.writing.<domain>/mcp    ──▶ 127.0.0.1:3000/api/mcp/bridge/mcp
                    (Let's Encrypt)                 /health ──▶ 127.0.0.1:3000/health
+                                                   /login, /logout, /stories[/*],
+                                                   /research[/*], /dashboard[/*]
+                                                           ──▶ 127.0.0.1:3000 (user dashboard)
                                                    other   ──▶ 404
 ```
 

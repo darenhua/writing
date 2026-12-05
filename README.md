@@ -210,12 +210,12 @@ data/app.db         the database (git-ignored)
 
 ## Production
 
-Production runs on the shared pdev apps host behind Caddy, at `https://mcp.writing.52-8-99-85.sslip.io/mcp` (the older `https://mcp.52-8-99-85.sslip.io/mcp` still works). Its admin dashboard (Mastra Studio) is at `https://dashboard.writing.52-8-99-85.sslip.io/`, with no login. The manual **Release** workflow deploys both. `pdev-app.json` tells the host how to build, run and publish the server. See [infra/README.md](infra/README.md).
+Production runs on the shared pdev apps host behind Caddy, at `https://mcp.writing.52-8-99-85.sslip.io/mcp` (the older `https://mcp.52-8-99-85.sslip.io/mcp` still works). The user dashboard is on the same host: `https://mcp.writing.52-8-99-85.sslip.io/stories` (sign in at `/login`). The admin dashboard (Mastra Studio) is at `https://dashboard.writing.52-8-99-85.sslip.io/`, with no login. The manual **Release** workflow deploys both. `pdev-app.json` tells the host how to build, run and publish the server. See [infra/README.md](infra/README.md).
 
 ## Not done yet
 
 - Real auth: usernames identify people but aren't verified, so the public `/mcp` endpoint is still effectively unauthenticated. Next: OAuth per the MCP authorization spec.
-- Production routes only `/mcp` and `/health` on the MCP host, so `/login`, `/stories` and `/research` are reachable only through the dashboard host, where Mastra Studio also lives. Give them a route of their own before sharing sign-in links.
+- Sign-in links from the MCP tools use `PUBLIC_URL`. Production needs `PUBLIC_URL=https://mcp.writing.52-8-99-85.sslip.io` in the secret `pdev/writing/app`; without it the links point at `127.0.0.1`.
 - Production storage: the server writes SQLite under `data/`. On the host, set `DATA_DIR` (or `DATABASE_URL`) to a path that survives deploys, or move to the Postgres database the deploy already provides.
 - A run with a real model: the agent loop is only tested with a scripted fake model so far.
 - Research runs per field (the schema allows it).

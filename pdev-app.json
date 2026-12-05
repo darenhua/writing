@@ -18,6 +18,32 @@
         {
           "path": "/health",
           "origin_check": false
+        },
+        {
+          "path": "/login",
+          "origin_check": false
+        },
+        {
+          "path": "/logout",
+          "origin_check": false
+        },
+        {
+          "path": "/stories"
+        },
+        {
+          "path": "/stories/*"
+        },
+        {
+          "path": "/research"
+        },
+        {
+          "path": "/research/*"
+        },
+        {
+          "path": "/dashboard"
+        },
+        {
+          "path": "/dashboard/*"
         }
       ]
     },
