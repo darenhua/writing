@@ -1,11 +1,10 @@
 # GitHub Actions authenticates with the platform's OIDC provider.
 #
 #   plan role   pull requests; read-only plus the state lock
-#   apply role  main only (release.yaml); applies this stack and deploys
+#   apply role  main only (release.yaml); applies this stack (except IAM) and deploys
 
 locals {
   state_prefix_arn = "arn:aws:s3:::pdev-tfstate-277362198926/projects/${local.name}"
-  instance_arn     = "arn:aws:ec2:${var.region}:${local.account_id}:instance/${aws_instance.host.id}"
 }
 
 data "aws_iam_policy_document" "github_plan_assume" {
@@ -107,13 +106,13 @@ resource "aws_iam_role_policy" "github_apply" {
         Resource = "*"
       },
       {
-        Sid    = "OwnIam"
-        Effect = "Allow"
-        Action = ["iam:*"]
-        Resource = [
-          "arn:aws:iam::${local.account_id}:role/${local.name}-*",
-          "arn:aws:iam::${local.account_id}:instance-profile/${local.name}-*",
-        ]
+        # Only hand the host role to the instance. CI cannot change IAM, so it
+        # cannot widen its own permissions; IAM changes are applied locally
+        # with infra/scripts/tf.sh (see infra/README.md).
+        Sid      = "PassHostRole"
+        Effect   = "Allow"
+        Action   = ["iam:PassRole"]
+        Resource = aws_iam_role.host.arn
       },
       {
         Sid      = "OwnParameters"
@@ -122,13 +121,21 @@ resource "aws_iam_role_policy" "github_apply" {
         Resource = "arn:aws:ssm:${var.region}:${local.account_id}:parameter/pdev/projects/${local.name}/*"
       },
       {
-        Sid    = "DeployCommand"
-        Effect = "Allow"
-        Action = ["ssm:SendCommand"]
-        Resource = [
-          local.instance_arn,
-          "arn:aws:ssm:${var.region}::document/AWS-RunShellScript",
-        ]
+        # Keyed on the Project tag rather than the instance id, so replacing
+        # the host needs no IAM change.
+        Sid      = "DeployCommandInstance"
+        Effect   = "Allow"
+        Action   = ["ssm:SendCommand"]
+        Resource = "arn:aws:ec2:${var.region}:${local.account_id}:instance/*"
+        Condition = {
+          StringEquals = { "ssm:resourceTag/Project" = local.name }
+        }
+      },
+      {
+        Sid      = "DeployCommandDocument"
+        Effect   = "Allow"
+        Action   = ["ssm:SendCommand"]
+        Resource = "arn:aws:ssm:${var.region}::document/AWS-RunShellScript"
       },
       {
         Sid      = "DeployResult"

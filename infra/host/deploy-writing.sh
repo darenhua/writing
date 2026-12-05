@@ -55,7 +55,8 @@ else
   mv "$BUILD" "$RELEASE"
 fi
 
-PREVIOUS="$(readlink -f "$APP/current" 2>/dev/null || true)"
+PREVIOUS=""
+if [[ -L "$APP/current" ]]; then PREVIOUS="$(readlink -f "$APP/current")"; fi
 
 activate() {
   ln -sfn "$1" "$APP/current.new"
