@@ -28,6 +28,9 @@ apt-get update -q
 apt-get install -y -q ca-certificates curl gnupg git jq chrony unattended-upgrades \
   debian-keyring debian-archive-keyring apt-transport-https
 
+# No SSH: operators use SSM Session Manager. Ubuntu socket-activates sshd on :22.
+systemctl disable --now ssh.socket ssh.service 2>/dev/null || true
+
 # Time sync through the Amazon Time Sync Service.
 if ! grep -q '169.254.169.123' /etc/chrony/chrony.conf; then
   echo 'server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4' >> /etc/chrony/chrony.conf
@@ -172,7 +175,9 @@ ${hostname} {
 	}
 }
 CADDY
-caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+# Validate as caddy: as root it would create the access log owned by root.
+runuser -u caddy -- caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+chown -R caddy:caddy /var/log/caddy
 systemctl enable caddy
 systemctl reload-or-restart caddy
 
