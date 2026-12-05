@@ -14,3 +14,9 @@ infra/*.tfplan
 infra/tfplan
 infra/plan.txt
 infra/summary*.txt
+
+# Local SQLite data and session secret
+data
+
+# Local Claude Code settings (plugin installs)
+.claude/settings.local.json
