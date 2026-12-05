@@ -1,0 +1,118 @@
+# Plans infra/ on pull requests and comments the plan when it has changes.
+# Applying happens only in release.yaml, from main.
+#
+# Repository variables (set once, see infra/README.md):
+#   WRITING_TF_PLAN_ROLE_ARN   terraform output github_plan_role_arn
+#   WRITING_AWS_REGION         us-west-1
+
+name: Terraform plan
+
+on:
+    pull_request:
+        paths:
+            - 'infra/**'
+            - '.github/workflows/terraform-plan.yaml'
+            - '.github/workflows/release.yaml'
+
+concurrency:
+    group: terraform-plan-${{ github.head_ref }}
+    cancel-in-progress: true
+
+permissions:
+    id-token: write
+    contents: read
+    pull-requests: write
+
+env:
+    AWS_REGION: ${{ vars.WRITING_AWS_REGION || 'us-west-1' }}
+    TF_IN_AUTOMATION: 'true'
+
+jobs:
+    plan:
+        name: Plan
+        # Fork pull requests get no OIDC token; skip rather than fail.
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        runs-on: ubuntu-latest
+        defaults:
+            run:
+                working-directory: infra
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+              with:
+                  role-to-assume: ${{ vars.WRITING_TF_PLAN_ROLE_ARN }}
+                  aws-region: ${{ env.AWS_REGION }}
+
+            - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+              with:
+                  terraform_version: 1.17.3
+                  terraform_wrapper: false
+
+            - name: Check formatting
+              run: terraform fmt -check -recursive
+
+            - run: terraform init -input=false -lockfile=readonly
+
+            - run: terraform validate -no-color
+
+            # -detailed-exitcode: 0 no changes, 2 changes, anything else an error.
+            - name: Plan
+              id: plan
+              run: |
+                  set +e
+                  terraform plan -input=false -no-color -lock-timeout=5m -detailed-exitcode -out=tfplan > plan.txt 2>&1
+                  code=$?
+                  set -e
+                  if [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; then
+                    tail -80 plan.txt
+                    exit "$code"
+                  fi
+                  echo "changed=$([ "$code" -eq 2 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+                  terraform show -no-color tfplan > summary.txt 2>/dev/null || cp plan.txt summary.txt
+                  tail -c 60000 summary.txt > summary.trimmed.txt
+                  {
+                    echo '### Terraform plan'
+                    echo
+                    grep -E '^Plan:|^No changes' plan.txt || echo 'See the job log.'
+                  } >> "$GITHUB_STEP_SUMMARY"
+
+            - name: Comment plan on the pull request
+              uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+              env:
+                  CHANGED: ${{ steps.plan.outputs.changed }}
+              with:
+                  script: |
+                      const fs = require('fs');
+                      const marker = '<!-- terraform-plan -->';
+                      const {data: comments} = await github.rest.issues.listComments({
+                        ...context.repo, issue_number: context.issue.number, per_page: 100,
+                      });
+                      const existing = comments.find((c) => c.body?.includes(marker));
+                      if (process.env.CHANGED !== 'true') {
+                        if (existing) {
+                          await github.rest.issues.deleteComment({...context.repo, comment_id: existing.id});
+                        }
+                        core.info('No infrastructure changes.');
+                        return;
+                      }
+                      const plan = fs.readFileSync('infra/summary.trimmed.txt', 'utf8');
+                      const body = [
+                        marker,
+                        '### Terraform plan',
+                        '',
+                        '<details><summary>Plan output</summary>',
+                        '',
+                        '```terraform',
+                        plan,
+                        '```',
+                        '',
+                        '</details>',
+                      ].join('\n');
+                      if (existing) {
+                        await github.rest.issues.updateComment({...context.repo, comment_id: existing.id, body});
+                      } else {
+                        await github.rest.issues.createComment({...context.repo, issue_number: context.issue.number, body});
+                      }

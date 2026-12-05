@@ -20,7 +20,7 @@ npm run build    # production build into .mastra/output
 npm start        # run the production build
 ```
 
-The server listens on `127.0.0.1:4111`, or on `$PORT` when it is set. The MCP endpoint is:
+The server listens on `127.0.0.1:4111`, or on `$HOST`/`$PORT` when they are set. The MCP endpoint is:
 
 ```
 http://127.0.0.1:4111/api/mcp/bridge/mcp
@@ -67,11 +67,13 @@ src/mastra/
 scripts/smoke.ts    end-to-end test with an MCP client
 ```
 
+## Production
+
+Production runs on the shared pdev apps host behind Caddy, at `https://mcp.writing.52-8-99-85.sslip.io/mcp` (the older `https://mcp.52-8-99-85.sslip.io/mcp` still works). Its admin dashboard (Mastra Studio) is at `https://dashboard.writing.52-8-99-85.sslip.io/`, with no login. The manual **Release** workflow deploys both. `pdev-app.json` tells the host how to build, run and publish the server. See [infra/README.md](infra/README.md).
+
 ## Not done yet
 
-- Auth: there is no `server.auth`, so keep the server bound to localhost.
-- TLS and a public URL, for example with Caddy.
-- A systemd service.
+- Auth: there is no `server.auth`, and the public `/mcp` endpoint is unauthenticated. Next: OAuth per the MCP authorization spec.
 
 ## Worktree slots
 
