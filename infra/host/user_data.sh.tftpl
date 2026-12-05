@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# First-boot bootstrap for the writing host. It installs
+# /usr/local/sbin/provision-writing and runs it. The script is idempotent, so
+# it can be re-run over SSM after editing (see infra/README.md).
+set -euo pipefail
+
+install -d -m 0755 /usr/local/sbin
+cat > /usr/local/sbin/provision-writing <<'PROVISION'
+#!/usr/bin/env bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+log() { printf '[provision-writing] %s\n' "$*"; }
+
+# Swap: builds on a 2 GB box need headroom.
+if [ "$(awk '/MemTotal/ {print $2}' /proc/meminfo)" -lt 2097152 ]; then
+  if ! swapon --show=NAME --noheadings | grep -q .; then
+    log "adding 2G swap"
+    fallocate -l 2G /swapfile
+    chmod 600 /swapfile
+    mkswap /swapfile >/dev/null
+    swapon /swapfile
+  fi
+  grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
+log "base packages"
+apt-get update -q
+apt-get install -y -q ca-certificates curl gnupg git chrony unattended-upgrades \
+  debian-keyring debian-archive-keyring apt-transport-https
+
+# Time sync through the Amazon Time Sync Service.
+if ! grep -q '169.254.169.123' /etc/chrony/chrony.conf; then
+  echo 'server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4' >> /etc/chrony/chrony.conf
+fi
+systemctl enable --now chrony
+systemctl restart chrony
+
+# Security updates install themselves; reboots stay manual.
+cat > /etc/apt/apt.conf.d/20auto-upgrades <<'CONF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+CONF
+
+install -d -m 0755 /etc/apt/keyrings
+# Node 24 (NodeSource).
+if [ ! -f /etc/apt/sources.list.d/nodesource.list ]; then
+  curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
+  echo 'deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_24.x nodistro main' > /etc/apt/sources.list.d/nodesource.list
+fi
+# Caddy (official apt repository).
+if [ ! -f /etc/apt/sources.list.d/caddy-stable.list ]; then
+  curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+  curl -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
+fi
+apt-get update -q
+apt-get install -y -q nodejs caddy
+log "node $(node --version), caddy $(caddy version | cut -d' ' -f1)"
+
+# App user, directories and environment.
+id writing >/dev/null 2>&1 || useradd --system --home-dir /opt/writing --shell /usr/sbin/nologin writing
+install -d -o writing -g writing -m 0755 /opt/writing /opt/writing/releases
+install -d -o root -g root -m 0755 /etc/writing
+echo '${repo_url}' > /etc/writing/repo_url
+if [ ! -f /etc/writing/env ]; then
+  cat > /etc/writing/env <<'ENV'
+PORT=3000
+HOST=127.0.0.1
+NODE_ENV=production
+ENV
+fi
+chown root:root /etc/writing/env
+chmod 600 /etc/writing/env
+
+cat > /etc/systemd/system/writing.service <<'UNIT'
+[Unit]
+Description=writing MCP server (Mastra)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/writing/current/.mastra/output/index.mjs
+
+[Service]
+User=writing
+Group=writing
+WorkingDirectory=/opt/writing/current
+EnvironmentFile=/etc/writing/env
+ExecStart=/usr/bin/node .mastra/output/index.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/writing
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload
+systemctl enable writing
+
+# Caddy: TLS for the sslip.io name, only /mcp and /health reach the app.
+install -d -o caddy -g caddy -m 0755 /var/log/caddy
+cat > /etc/caddy/Caddyfile <<'CADDY'
+${hostname} {
+	encode gzip
+
+	request_body {
+		max_size 1MB
+	}
+
+	# JSON access log. Caddy redacts Authorization and Cookie headers by
+	# default; request bodies are never logged.
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 10MiB
+			roll_keep 5
+		}
+	}
+
+	# Browsers send Origin; server-side MCP clients do not. Reject any Origin
+	# outside the allowlist (DNS-rebinding / cross-site protection).
+	@bad_origin {
+		header Origin *
+%{ for origin in allowed_origins ~}
+		not header Origin ${origin}
+%{ endfor ~}
+	}
+
+	handle /health {
+		reverse_proxy 127.0.0.1:3000
+	}
+
+	handle /mcp {
+		respond @bad_origin "Origin not allowed" 403
+		rewrite * /api/mcp/bridge/mcp
+		reverse_proxy 127.0.0.1:3000 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		respond "Not found" 404
+	}
+}
+CADDY
+caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+systemctl enable caddy
+systemctl reload-or-restart caddy
+
+cat > /usr/local/bin/deploy-writing <<'DEPLOY'
+${deploy_script}
+DEPLOY
+chmod 0755 /usr/local/bin/deploy-writing
+
+log "done"
+PROVISION
+chmod 0755 /usr/local/sbin/provision-writing
+
+/usr/local/sbin/provision-writing
+# Bring up the current main so a fresh host serves immediately. A failure here
+# leaves the host provisioned; the next release deploys again.
+/usr/local/bin/deploy-writing main || echo "[user_data] initial deploy failed; run deploy-writing over SSM"
