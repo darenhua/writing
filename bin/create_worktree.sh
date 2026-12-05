@@ -2,8 +2,9 @@
 # create_worktree.sh <branch_prefix> <name> [base_ref]
 # Creates a git worktree as a native Herdr worktree of the writing workspace, installs its
 # dependencies, then opens its layout and starts its own Mastra server.
-# Env from pdev: PDEV_PORT_BASE (port block, default 4120) and, when the Mac created the slot
-# database, PDEV_DATABASE_URL, written to the worktree .env as DATABASE_URL.
+# Env from pdev: PDEV_PORT_BASE (port block, default 4120) and, when the Mac created the slot's
+# platform Postgres database, PDEV_POSTGRES_URL, written to the worktree .env as POSTGRES_URL.
+# DATABASE_URL is left alone: writing uses it for libsql.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/worktree-lib.sh"
 
@@ -30,12 +31,12 @@ DASHBOARD_PORT=$((PORT_BASE + INSTANCE_ID))
 CHROME_DEBUG_PORT=$((PORT_BASE + 5300 + INSTANCE_ID))
 META
 [ -f "$MAIN_REPO/.env" ] && [ ! -e "$PATH_/.env" ] && cp "$MAIN_REPO/.env" "$PATH_/.env"
-if [ -n "${PDEV_DATABASE_URL:-}" ]; then
+if [ -n "${PDEV_POSTGRES_URL:-}" ]; then
     touch "$PATH_/.env"
-    (umask 077; grep -v "^DATABASE_URL=" "$PATH_/.env" > "$PATH_/.env.tmp" || true)
-    printf "DATABASE_URL=%s\n" "$PDEV_DATABASE_URL" >> "$PATH_/.env.tmp"
+    (umask 077; grep -v "^POSTGRES_URL=" "$PATH_/.env" > "$PATH_/.env.tmp" || true)
+    printf "POSTGRES_URL=%s\n" "$PDEV_POSTGRES_URL" >> "$PATH_/.env.tmp"
     mv "$PATH_/.env.tmp" "$PATH_/.env"
-    echo "Wrote this slot's DATABASE_URL to $PATH_/.env"
+    echo "Wrote this slot's POSTGRES_URL to $PATH_/.env"
 fi
 
 echo "Installing dependencies..."
