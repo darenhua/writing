@@ -11,7 +11,37 @@ client ──https──▶ Caddy :443 ── mcp.writing.<domain>/mcp    ──
                                                    other   ──▶ 404
 ```
 
+```
+browser ──https──▶ Caddy :443 ── dashboard.writing.<domain>/*  ──▶ 127.0.0.1:3001 (Mastra Studio + its API)
+                   basic_auth (all but /health), own-origin only
+```
+
 `<domain>` is `/pdev/platform/apps_host_domain` (`52-8-99-85.sslip.io`).
+
+## Admin dashboard (Mastra Studio)
+
+`https://dashboard.writing.52-8-99-85.sslip.io/`, user `daren`. The password is
+in Secrets Manager `pdev/writing/dashboard`:
+
+```sh
+aws secretsmanager get-secret-value --profile pdev-admin --region us-west-1 \
+  --secret-id pdev/writing/dashboard --query SecretString --output text | jq -r .password
+```
+
+- The build bundles Studio (`npm run build -- --studio`). A second process of
+  the same build on port 3001 serves it with `MASTRA_AUTO_DETECT_URL=true`, so
+  Studio calls the API on the page's own origin and is never pointed at
+  127.0.0.1. Both processes run as `app-writing`, and the app has no storage,
+  so they share no state.
+- Caddy requires basic auth on everything except `/health`, which stays open
+  for the status page. It accepts browser requests only from the dashboard's
+  own origin. The mcp hostnames still expose only `/mcp` and `/health`, so
+  `/api/*` and Studio return 404 there.
+- Only the bcrypt hash reaches the host, via the SecureString
+  `/pdev/projects/writing/password_hashes`. To rotate:
+  `infra/scripts/set-dashboard-password.sh`, then release (or run
+  `deploy-app writing <ref>` on the host). Neither CI role nor the host role
+  can read the plaintext.
 `mcp.52-8-99-85.sslip.io` also still serves writing, as an alias.
 
 > **The MCP endpoint is unauthenticated.** Anyone who knows the URL can list and
