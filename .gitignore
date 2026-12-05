@@ -3,3 +3,7 @@ node_modules
 dist
 .env
 *.db
+
+# Per-worktree slot metadata (bin/create_worktree.sh)
+.worktree-instance
+.worktree-banner

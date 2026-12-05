@@ -20,7 +20,7 @@ npm run build    # production build into .mastra/output
 npm start        # run the production build
 ```
 
-The server listens on `127.0.0.1:4111`. The MCP endpoint is:
+The server listens on `127.0.0.1:4111`, or on `$PORT` when it is set. The MCP endpoint is:
 
 ```
 http://127.0.0.1:4111/api/mcp/bridge/mcp
@@ -72,3 +72,16 @@ scripts/smoke.ts    end-to-end test with an MCP client
 - Auth: there is no `server.auth`, so keep the server bound to localhost.
 - TLS and a public URL, for example with Caddy.
 - A systemd service.
+
+## Worktree slots
+
+Each slot is a git worktree with its own Mastra server, so its own studio and MCP endpoint. Slot N listens on port 4120+N, so slot-1's endpoint is `http://127.0.0.1:4121/api/mcp/bridge/mcp`. Slots open as native Herdr worktrees under this checkout's workspace.
+
+```sh
+pdev ga create slot-1        # from the Mac: worktree, dependencies, Herdr layout, server
+pdev ga browser slot-1       # open slot-1's studio in a testing Chrome on the Mac
+pdev ga status               # list slots and whether their servers are up
+bin/list_worktrees.sh        # the same, on the VM
+```
+
+`pdev ga` runs the scripts in `bin/`. Worktrees live in `~/code/writing-worktrees`.
