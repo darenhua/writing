@@ -25,7 +25,7 @@ fi
 
 log "base packages"
 apt-get update -q
-apt-get install -y -q ca-certificates curl gnupg git chrony unattended-upgrades \
+apt-get install -y -q ca-certificates curl gnupg git jq chrony unattended-upgrades \
   debian-keyring debian-archive-keyring apt-transport-https
 
 # Time sync through the Amazon Time Sync Service.
@@ -54,6 +54,8 @@ if [ ! -f /etc/apt/sources.list.d/caddy-stable.list ]; then
 fi
 apt-get update -q
 apt-get install -y -q nodejs caddy
+# AWS CLI, used to read the app's secret into /etc/writing/env.
+command -v aws >/dev/null || snap install aws-cli --classic
 log "node $(node --version), caddy $(caddy version | cut -d' ' -f1)"
 
 # App user, directories and environment.
@@ -61,15 +63,40 @@ id writing >/dev/null 2>&1 || useradd --system --home-dir /opt/writing --shell /
 install -d -o writing -g writing -m 0755 /opt/writing /opt/writing/releases
 install -d -o root -g root -m 0755 /etc/writing
 echo '${repo_url}' > /etc/writing/repo_url
-if [ ! -f /etc/writing/env ]; then
-  cat > /etc/writing/env <<'ENV'
-PORT=3000
-HOST=127.0.0.1
-NODE_ENV=production
-ENV
+echo '${region}' > /etc/writing/region
+
+# Rebuilds /etc/writing/env (root, 600). POSTGRES_URL comes from the
+# DATABASE_URL key of the secret pdev/writing/database; the app's own
+# DATABASE_URL is a local libsql file. Values are never printed.
+cat > /usr/local/sbin/writing-env-sync <<'ENVSYNC'
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+ENV_FILE=/etc/writing/env
+region="$(cat /etc/writing/region)"
+postgres_url=""
+if secret="$(aws secretsmanager get-secret-value --region "$region" --secret-id pdev/writing/database --query SecretString --output text 2>/dev/null)"; then
+  postgres_url="$(jq -r '.DATABASE_URL // empty' <<<"$secret")"
 fi
-chown root:root /etc/writing/env
-chmod 600 /etc/writing/env
+if [ -z "$postgres_url" ] && [ -f "$ENV_FILE" ]; then
+  echo "[writing-env-sync] secret unreadable; keeping the existing POSTGRES_URL" >&2
+  postgres_url="$(sed -n 's/^POSTGRES_URL=//p' "$ENV_FILE")"
+fi
+tmp="$(mktemp /etc/writing/.env.XXXXXX)"
+{
+  echo "PORT=3000"
+  echo "HOST=127.0.0.1"
+  echo "NODE_ENV=production"
+  echo "DATABASE_URL=file:/var/lib/writing/writing.db"
+  if [ -n "$postgres_url" ]; then echo "POSTGRES_URL=$postgres_url"; fi
+} > "$tmp"
+chown root:root "$tmp"
+chmod 600 "$tmp"
+mv -f "$tmp" "$ENV_FILE"
+echo "[writing-env-sync] env written (POSTGRES_URL $([ -n "$postgres_url" ] && echo set || echo missing))"
+ENVSYNC
+chmod 0755 /usr/local/sbin/writing-env-sync
+/usr/local/sbin/writing-env-sync || echo "[provision-writing] env sync failed; deploy-writing retries it"
 
 cat > /etc/systemd/system/writing.service <<'UNIT'
 [Unit]
@@ -91,6 +118,8 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/opt/writing
+StateDirectory=writing
+StateDirectoryMode=0750
 
 [Install]
 WantedBy=multi-user.target

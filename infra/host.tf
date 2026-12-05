@@ -136,6 +136,7 @@ resource "aws_instance" "host" {
     hostname        = local.hostname
     allowed_origins = var.mcp_allowed_origins
     repo_url        = "https://github.com/${var.github_repository}.git"
+    region          = var.region
     deploy_script   = file("${path.module}/host/deploy-writing.sh")
   })
 

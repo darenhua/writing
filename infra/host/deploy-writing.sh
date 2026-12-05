@@ -71,6 +71,7 @@ healthy() {
   return 1
 }
 
+/usr/local/sbin/writing-env-sync
 log "activating $SHA"
 activate "$RELEASE"
 if ! healthy; then
