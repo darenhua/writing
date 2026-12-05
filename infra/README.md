@@ -77,14 +77,29 @@ On the host:
 - `sudo deploy-writing <sha|main>` deploys by hand
 - `journalctl -u writing -f` shows the app log; `journalctl -u caddy` shows TLS and ACME
 - `/var/log/caddy/access.log` is the access log. Caddy redacts auth headers and does not log bodies.
-- `/etc/writing/env` (root, 600) holds the service environment: `PORT`, `HOST`, `NODE_ENV`
+- `/etc/writing/env` (root, 600) holds the service environment. `writing-env-sync` rewrites it on every deploy, so hand edits do not survive. It contains `PORT=3000`, `HOST=127.0.0.1`, `NODE_ENV=production`, `DATABASE_URL=file:/var/lib/writing/writing.db` (the app's local libsql file) and `POSTGRES_URL`, which comes from the `DATABASE_URL` key of the secret `pdev/writing/database`. Values are never printed.
 
 `ami` and `user_data` are in `ignore_changes`, so an apply never replaces or
-reboots the host. To roll out a changed bootstrap, either replace the host
-(`infra/scripts/tf.sh apply -replace=aws_instance.host`; the EIP and hostname
-stay) or copy the new script to the host and re-run `provision-writing` over
-SSM. It is idempotent.
+reboots the host. That means **a change to anything under `infra/host/` or to
+`var.mcp_allowed_origins` shows no plan diff and does not reach the running
+host.** To roll it out, do one of these:
+
+- replace the host: `infra/scripts/tf.sh apply -replace=aws_instance.host`. The
+  EIP and hostname stay, and first boot deploys `main`.
+- copy the changed piece over SSM: `/usr/local/sbin/provision-writing` (idempotent,
+  safe to re-run), `/usr/local/bin/deploy-writing` or `/etc/caddy/Caddyfile`.
 
 The browser Origin allowlist for `/mcp` is `var.mcp_allowed_origins`. Caddy
 enforces it, so a request with any other `Origin` gets a 403. Requests without
 an `Origin` header (server-side MCP clients) pass.
+
+## IAM changes are local
+
+The apply role GitHub Actions uses can manage EC2, this stack's SSM parameters
+and its state, but it cannot change IAM. It can only pass the host role to the
+instance. A plan that changes a role or policy fails in Release, so apply it
+locally with `infra/scripts/tf.sh apply`. This keeps CI from widening its own
+permissions.
+
+The OIDC trust matches both subject forms of the repository. Its tokens use
+GitHub's immutable format, `repo:darenhua@59425042/writing@1485039781:...`.

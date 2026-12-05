@@ -35,14 +35,20 @@ env:
 jobs:
     terraform:
         name: Terraform apply
-        # The apply role trusts main only; fail fast with a clear reason.
-        if: github.ref == 'refs/heads/main'
         runs-on: ubuntu-latest
         timeout-minutes: 30
         defaults:
             run:
                 working-directory: infra
         steps:
+            # The apply role trusts main only; say so instead of an OIDC error.
+            - name: Require main
+              working-directory: .
+              run: |
+                  if [ "$GITHUB_REF" != refs/heads/main ]; then
+                    echo "::error::Release runs from main only (got $GITHUB_REF)."; exit 1
+                  fi
+
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   persist-credentials: false
