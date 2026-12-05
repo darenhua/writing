@@ -1,0 +1,231 @@
+#!/usr/bin/env node
+// writing-chat: read the parent Claude Code conversation from its transcript and
+// upload verbatim message snapshots as evidence. No npm deps; works as ESM or CJS.
+
+const HELP = {
+  main: `writing-chat - read this Claude Code session's transcript and attach messages as evidence.
+
+Usage: writing-chat <command> [options]
+
+Commands:
+  sessions                     List sessions in the project dir, newest first.
+  messages [filters]           List conversational messages (user prompts, assistant replies).
+  show <uuid...>               Print the full text of messages.
+  attach --url U --token T <uuid...>   Upload exact message text as evidence.
+
+Global options:
+  --session <id>      Session id (default $CLAUDE_CODE_SESSION_ID, else newest .jsonl).
+  --project-dir <p>   Transcript dir (default ~/.claude/projects/<cwd with non-alnum as '-'>).
+  --json              Machine-readable output.
+  -h, --help          Help (also: writing-chat <command> --help).
+
+Uuids: pass the 8-char short id shown by 'messages', a full uuid, or any unique prefix.
+Typical flow: messages --grep 'auth' --grep 'login'  ->  show <id>  ->  attach --url ... --token ... <id> <id>`,
+  sessions: `writing-chat sessions [--json]
+List sessions in the project dir, newest first: id, last modified, message count, first user prompt.`,
+  messages: `writing-chat messages [options]
+List conversational messages in order: index, short uuid, timestamp, role, text (truncated).
+Tool calls, tool results, thinking, meta lines and <system-reminder> blocks are excluded.
+  --role user|assistant   Only this role.
+  --grep <regex>          Case-insensitive match on full text; repeat for OR.
+  --last N                Only the last N (after other filters).
+  --around <uuid>         Only messages near this one; --context K sets how many each side (default 3).
+  --full                  Do not truncate text.
+  --max-chars N           Truncate at N chars (default 300).
+Example: writing-chat messages --role user --grep 'deadline|demo' --last 20`,
+  show: `writing-chat show <uuid...> [--json]
+Print the full, exact text of each message (short id, full uuid or unique prefix).`,
+  attach: `writing-chat attach --url <evidence-url> --token <token> <uuid...> [--json]
+Resolve each uuid to its message and POST the exact transcript text to the evidence URL.
+All uuids are resolved before upload; a missing or ambiguous id aborts with no upload.
+Prints one 'evidence <id>  <short uuid>  <role>  <text>' line per message, then
+'evidence_ids: 4,5,6'. Exit code is non-zero on any error.`,
+};
+
+const OPTIONS = {
+  session: { type: 'string' }, 'project-dir': { type: 'string' }, json: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' }, role: { type: 'string' },
+  grep: { type: 'string', multiple: true }, last: { type: 'string' },
+  around: { type: 'string' }, context: { type: 'string' }, full: { type: 'boolean' },
+  'max-chars': { type: 'string' }, url: { type: 'string' }, token: { type: 'string' },
+};
+
+class UsageError extends Error {}
+const fail = (msg) => { throw new UsageError(msg); };
+
+async function main() {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const os = await import('node:os');
+  const { parseArgs } = await import('node:util');
+
+  let parsed;
+  try {
+    parsed = parseArgs({ args: process.argv.slice(2), options: OPTIONS, allowPositionals: true, strict: true });
+  } catch (e) { fail(`${e.message}\nRun 'writing-chat --help'.`); }
+  const opts = parsed.values;
+  const [cmd, ...args] = parsed.positionals;
+  if (!cmd) { console.log(HELP.main); return; }
+  if (!HELP[cmd] || cmd === 'main') fail(`unknown command '${cmd}'. Run 'writing-chat --help'.`);
+  if (opts.help) { console.log(HELP[cmd]); return; }
+
+  const projectsRoot = path.join(os.homedir(), '.claude', 'projects');
+  const projectDir = opts['project-dir'] || path.join(projectsRoot, process.cwd().replace(/[^a-zA-Z0-9]/g, '-'));
+  const listJsonl = (dir) => {
+    try {
+      return fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl'))
+        .map((f) => { const p = path.join(dir, f); return { id: f.slice(0, -6), file: p, mtime: fs.statSync(p).mtime }; })
+        .sort((a, b) => b.mtime - a.mtime);
+    } catch { return []; }
+  };
+
+  // Parse one transcript into conversational messages.
+  const loadMessages = (file, fileId) => {
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    const out = [];
+    let cur = null; // pending assistant group
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      let o;
+      try { o = JSON.parse(line); } catch { continue; } // live file may end mid-line
+      if ((o.type !== 'user' && o.type !== 'assistant') || o.isSidechain || o.isMeta || o.isCompactSummary) continue;
+      const content = o.message && o.message.content;
+      const base = { session_id: o.sessionId || fileId, uuid: o.uuid, timestamp: o.timestamp };
+      if (o.type === 'assistant') {
+        const mid = o.message.id;
+        const texts = Array.isArray(content) ? content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text) : [];
+        if (cur && mid && cur.mid === mid) { cur.parts.push(...texts); continue; }
+        if (cur) out.push(cur);
+        cur = { ...base, role: 'assistant', mid, parts: texts };
+        continue;
+      }
+      // user line
+      let raw;
+      if (typeof content === 'string') raw = content;
+      else if (Array.isArray(content)) {
+        const texts = content.filter((b) => b && b.type === 'text' && typeof b.text === 'string').map((b) => b.text);
+        if (!texts.length) continue; // tool_result-only (or image-only) line: does not break an assistant group
+        raw = texts.join('\n\n');
+      } else continue;
+      const stripped = raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '');
+      if (!stripped.trim()) continue;
+      if (cur) { out.push(cur); cur = null; }
+      // Exact text: unchanged unless a reminder was removed; then only trim edges.
+      out.push({ ...base, role: 'user', text: stripped === raw ? raw : stripped.trim() });
+    }
+    if (cur) out.push(cur);
+    return out
+      .map((m) => (m.role === 'assistant' ? { session_id: m.session_id, uuid: m.uuid, timestamp: m.timestamp, role: m.role, text: m.parts.join('\n\n') } : m))
+      .filter((m) => m.text.trim())
+      .map((m, i) => ({ index: i, ...m }));
+  };
+
+  const resolveSession = () => {
+    const id = opts.session || process.env.CLAUDE_CODE_SESSION_ID;
+    if (!id) {
+      const newest = listJsonl(projectDir)[0];
+      if (!newest) fail(`no session given and no .jsonl files in ${projectDir}`);
+      return newest;
+    }
+    const direct = path.join(projectDir, `${id}.jsonl`);
+    if (fs.existsSync(direct)) return { id, file: direct };
+    let dirs = [];
+    try { dirs = fs.readdirSync(projectsRoot); } catch {}
+    for (const d of dirs) {
+      const p = path.join(projectsRoot, d, `${id}.jsonl`);
+      if (fs.existsSync(p)) return { id, file: p };
+    }
+    fail(`session ${id} not found in ${projectDir} or any ${projectsRoot}/*/`);
+  };
+
+  const oneLine = (s) => s.replace(/\s+/g, ' ').trim();
+  const clip = (s, n) => { const t = oneLine(s); return t.length > n ? `${t.slice(0, n)}…(+${t.length - n} chars)` : t; };
+  const short = (u) => u.slice(0, 8);
+  const toInt = (v, name) => { const n = Number(v); if (!Number.isInteger(n) || n < 0) fail(`--${name} must be a non-negative integer`); return n; };
+  const resolveIds = (msgs, ids) => ids.map((q) => {
+    const hits = msgs.filter((m) => m.uuid.startsWith(q.toLowerCase()));
+    if (!hits.length) fail(`no conversational message matches '${q}' (tool results, thinking and meta lines are not messages)`);
+    if (hits.length > 1) fail(`'${q}' is ambiguous: ${hits.map((m) => short(m.uuid) + '…' + m.uuid.slice(-4)).join(', ')}`);
+    return hits[0];
+  });
+  const print = (data, text) => console.log(opts.json ? JSON.stringify(data, null, 2) : text);
+
+  if (cmd === 'sessions') {
+    const rows = listJsonl(projectDir).map((s) => {
+      const msgs = loadMessages(s.file, s.id);
+      const first = msgs.find((m) => m.role === 'user');
+      return { id: s.id, modified: s.mtime.toISOString(), messages: msgs.length, first_prompt: first ? clip(first.text, 100) : '' };
+    });
+    if (!rows.length) fail(`no .jsonl files in ${projectDir}`);
+    return print(rows, rows.map((r) => `${r.id}  ${r.modified}  ${String(r.messages).padStart(4)} msgs  ${r.first_prompt}`).join('\n'));
+  }
+
+  const session = resolveSession();
+  const msgs = loadMessages(session.file, session.id);
+
+  if (cmd === 'messages') {
+    let sel = msgs;
+    if (opts.role) {
+      if (!['user', 'assistant'].includes(opts.role)) fail('--role must be user or assistant');
+      sel = sel.filter((m) => m.role === opts.role);
+    }
+    if (opts.grep && opts.grep.length) {
+      let res;
+      try { res = opts.grep.map((g) => new RegExp(g, 'i')); } catch (e) { fail(`bad --grep regex: ${e.message}`); }
+      sel = sel.filter((m) => res.some((r) => r.test(m.text)));
+    }
+    if (opts.around) {
+      const [center] = resolveIds(msgs, [opts.around]);
+      const k = opts.context !== undefined ? toInt(opts.context, 'context') : 3;
+      sel = sel.filter((m) => Math.abs(m.index - center.index) <= k);
+    }
+    if (opts.last !== undefined) { const n = toInt(opts.last, 'last'); sel = n ? sel.slice(-n) : []; }
+    const max = opts['max-chars'] !== undefined ? toInt(opts['max-chars'], 'max-chars') : 300;
+    const shown = sel.map((m) => ({ ...m, text: opts.full ? m.text : clip(m.text, max) }));
+    const header = `session ${session.id}  (${shown.length} of ${msgs.length} messages)`;
+    const body = shown.map((m) => opts.full
+      ? `#${m.index} ${short(m.uuid)} ${m.timestamp} ${m.role}\n${m.text}\n`
+      : `#${m.index} ${short(m.uuid)} ${m.timestamp} ${m.role.padEnd(9)} ${m.text}`).join('\n');
+    return print({ session_id: session.id, total: msgs.length, messages: shown }, `${header}\n${body}`);
+  }
+
+  if (cmd === 'show') {
+    if (!args.length) fail('show needs at least one uuid. Run writing-chat show --help');
+    const hits = resolveIds(msgs, args);
+    return print(hits, hits.map((m) => `#${m.index} ${m.uuid} ${m.timestamp} ${m.role}\n${m.text}`).join('\n\n---\n\n'));
+  }
+
+  if (cmd === 'attach') {
+    if (!opts.url) fail('attach needs --url <evidence-url>');
+    if (!opts.token) fail('attach needs --token <token>');
+    if (!args.length) fail('attach needs at least one uuid');
+    const hits = resolveIds(msgs, args);
+    const seen = new Set();
+    const messages = hits.filter((m) => !seen.has(m.uuid) && seen.add(m.uuid)).map((m) => ({
+      session_id: m.session_id, message_uuid: m.uuid, message_role: m.role, message_timestamp: m.timestamp, content: m.text,
+    }));
+    let res, bodyText;
+    try {
+      res = await fetch(opts.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: opts.token, messages }) });
+      bodyText = await res.text();
+    } catch (e) { fail(`could not reach ${opts.url}: ${e.cause ? e.cause.message || e.cause.code : e.message}`); }
+    if (res.status === 401) fail(`401 unauthorized: the evidence token was rejected (expired or wrong). Server said: ${bodyText.slice(0, 300)}`);
+    if (!res.ok) fail(`server returned ${res.status}: ${bodyText.slice(0, 500)}`);
+    let data;
+    try { data = JSON.parse(bodyText); } catch { fail(`server returned non-JSON (${res.status}): ${bodyText.slice(0, 300)}`); }
+    if (!data || !Array.isArray(data.evidence)) fail(`unexpected server reply: ${bodyText.slice(0, 300)}`);
+    const byUuid = new Map(messages.map((m) => [m.message_uuid, m]));
+    const rows = data.evidence.map((e) => ({ ...e, message: byUuid.get(e.message_uuid) }));
+    const ids = rows.map((r) => r.id).join(',');
+    return print(
+      { research_id: data.research_id, evidence_ids: rows.map((r) => r.id), evidence: rows.map((r) => ({ id: r.id, message_uuid: r.message_uuid, role: r.message && r.message.message_role })) },
+      [...rows.map((r) => `evidence ${r.id}  ${short(r.message_uuid || '')}  ${r.message ? r.message.message_role.padEnd(9) : '?'}  ${r.message ? clip(r.message.content, 80) : ''}`),
+        `evidence_ids: ${ids}`].join('\n'),
+    );
+  }
+}
+
+main().catch((e) => {
+  console.error(`writing-chat: ${e instanceof UsageError ? e.message : e.stack || e.message}`);
+  process.exit(1);
+});

@@ -1,0 +1,11 @@
+{
+  "name": "writing-marketplace",
+  "owner": { "name": "darenhua" },
+  "plugins": [
+    {
+      "name": "writing",
+      "source": "./plugin",
+      "description": "Turn your Claude Code conversation about a hackathon project into a clear clarification of who it's for, what it solves and how."
+    }
+  ]
+}

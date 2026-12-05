@@ -7,3 +7,5 @@ dist
 # Per-worktree slot metadata (bin/create_worktree.sh)
 .worktree-instance
 .worktree-banner
+data
+.claude/settings.local.json
