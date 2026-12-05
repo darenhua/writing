@@ -1,0 +1,16 @@
+{
+  "name": "writing",
+  "version": "0.1.0",
+  "description": "Connects Claude Code to the writing server with your username. Clarifications of your hackathon project come next.",
+  "author": {
+    "name": "darenhua"
+  },
+  "userConfig": {
+    "username": {
+      "type": "string",
+      "title": "Username",
+      "description": "Pick any username (2-32 letters, digits, _ or -). It creates your account and scopes your saved clarifications. There is no password yet.",
+      "required": true
+    }
+  }
+}

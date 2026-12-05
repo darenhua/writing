@@ -1,0 +1,13 @@
+{
+  "name": "writing-marketplace",
+  "owner": {
+    "name": "darenhua"
+  },
+  "plugins": [
+    {
+      "name": "writing",
+      "source": "./plugin",
+      "description": "Connects Claude Code to the writing server with your username. Clarifications of your hackathon project come next."
+    }
+  ]
+}

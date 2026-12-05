@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "writing": {
+      "type": "http",
+      "url": "${WRITING_MCP_URL:-http://127.0.0.1:4111/api/mcp/bridge/mcp}",
+      "headers": {
+        "X-Username": "${user_config.username}"
+      }
+    }
+  }
+}
