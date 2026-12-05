@@ -1,23 +1,17 @@
 import { MCPServer } from '@mastra/mcp';
-import {
-  getClarificationTool,
-  listClarificationsTool,
-  replyToResearch,
-  startClarification,
-} from '../tools/clarifications';
+import { clarifyProject, getClarificationTool, listClarificationsTool } from '../tools/clarifications';
 import { whoami } from '../tools/whoami';
 
 export const bridge = new MCPServer({
   id: 'bridge',
   name: 'Writing Bridge',
-  version: '0.2.0',
-  description: "Bridge between a Claude Code session and the writing server's research agent",
+  version: '0.3.0',
+  description: "Starts clarifications of the user's project on the writing server; results appear on the user's dashboard",
   instructions:
-    "Clarifications are long back-and-forths with a research agent. Run them in a subagent (the writing plugin's `clarifier`), not in the main conversation.",
+    "clarify_project returns at once and works in the background. Give the user the story_url it returns and carry on; don't wait or poll. For a back-and-forth clarification that reads the user's chat and reports back, use the writing plugin's /writing:clarify instead.",
   tools: {
     whoami,
-    start_clarification: startClarification,
-    reply_to_research: replyToResearch,
+    clarify_project: clarifyProject,
     get_clarification: getClarificationTool,
     list_clarifications: listClarificationsTool,
   },

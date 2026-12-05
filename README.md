@@ -4,24 +4,39 @@ An MCP server built with [Mastra](https://mastra.ai) that bridges a Claude Code 
 
 ## How it works
 
+There are two ways in. Both use the same username and end on the same dashboard.
+
 ```
-Claude Code (user)                         writing server (Mastra)
-──────────────────                         ───────────────────────
-/writing:clarify  ─▶ clarifier subagent ──MCP──▶ start_clarification ─▶ research agent turn
-                      │   ▲                      reply_to_research   ─▶ research agent turn ...
-                      │   └── questions ◀────────  (status needs_answers | complete)
-                      └─ writing-chat CLI ──POST /evidence──▶ verbatim chat snapshots
-                                                                │
-                         browser ─▶ /stories, /research ◀── clarifications, research trace, evidence
+Plugin (back-and-forth, reports back)              writing server (Mastra)
+─────────────────────────────────────              ───────────────────────
+/writing:clarify ─▶ clarifier subagent
+                    └─ writing-chat CLI ──HTTP /v1──▶ start / reply ─▶ agent turn (background)
+                         │   ▲                        status       ◀─ needs_answers | complete
+                         │   └── questions, report
+                         └── POST /evidence ─────────▶ verbatim chat snapshots
+
+MCP (fire and forget)
+any MCP client ──/mcp──▶ clarify_project ─▶ autonomous run (background, no questions)
+                ◀─ story_url right away
+
+browser ─▶ /stories, /research ◀── clarifications, research log, evidence
 ```
 
-1. The `/writing:clarify` skill starts the plugin's `clarifier` subagent, so the long back-and-forth stays out of the main conversation.
-2. The subagent can't see the main conversation, so it reads it with the `writing-chat` CLI, from the session transcript on disk.
-3. It opens a clarification with a short brief. The research agent replies with questions.
-4. For each round, the subagent searches the chat. The CLI uploads the supporting messages verbatim as evidence, so a model never retypes them. The subagent then answers each question, citing those evidence ids.
-5. The agent saves fields as it goes. When it's done, it writes a compact report with its second skill and returns it. The subagent hands the report and a dashboard link back to the main conversation.
+**Plugin (`/writing:clarify`).**
 
-The server can't call into Claude Code, so each MCP call runs one agent turn and the whole conversation lives in the database. That makes each turn stateless.
+1. The skill starts the plugin's `clarifier` subagent, so the back-and-forth stays out of the main conversation.
+2. The subagent reads the main conversation with the `writing-chat` CLI, from the session transcript on disk.
+3. It opens a clarification with a short brief through the CLI.
+4. For each round of the research agent's questions, it searches the chat. It uploads the supporting messages verbatim as evidence, then answers each question citing those evidence ids.
+5. When the agent completes, the subagent hands the report and the story link back to the main conversation.
+
+**MCP (`clarify_project`).** For any MCP client.
+
+1. Claude sends the relevant context from the conversation once.
+2. The tool returns the story link immediately.
+3. The research agent then works without asking questions, and the result appears on the dashboard. The tool never returns results itself, so it doesn't block the session.
+
+**Turns run in the background.** Every agent turn runs in the background on the server. The conversation lives in the database, so each turn is stateless. The CLI waits for a turn by polling its status, up to about 100 s per command so it fits in a Bash call. A turn interrupted by a server restart is marked failed.
 
 ## Requirements
 
@@ -51,10 +66,11 @@ http://127.0.0.1:4111/api/mcp/bridge/mcp
 
 The repo is also a plugin marketplace. The plugin bundles:
 
-- the MCP server connection (`plugin/.mcp.json`)
 - the `/writing:clarify` skill (`plugin/skills/clarify`)
-- the `clarifier` subagent (`plugin/agents/clarifier.md`)
-- the `writing-chat` CLI (`plugin/bin/writing-chat`). It has no dependencies. It reads `~/.claude/projects/<cwd>/<$CLAUDE_CODE_SESSION_ID>.jsonl` and supports `sessions`, `messages` (with `--grep`, `--role`, `--around`), `show` and `attach`.
+- the `clarifier` subagent (`plugin/agents/clarifier.md`), which may only use Bash
+- the `writing-chat` CLI (`plugin/bin/writing-chat`), which has no dependencies. It reads `~/.claude/projects/<cwd>/<$CLAUDE_CODE_SESSION_ID>.jsonl` (`sessions`, `messages`, `show`) and talks to the server (`whoami`, `start`, `status`, `attach`, `reply`). Run `writing-chat --help` for details.
+
+The plugin does not add an MCP server.
 
 ```sh
 claude plugin marketplace add darenhua/writing
@@ -63,9 +79,18 @@ claude plugin install writing@writing-marketplace --config username=<your-userna
 
 Or inside Claude Code: `/plugin marketplace add darenhua/writing`, then `/plugin install writing@writing-marketplace`, which asks for a username. Change it later with `/plugin configure writing@writing-marketplace`.
 
-The plugin connects to `http://127.0.0.1:4111/api/mcp/bridge/mcp`. To use another server, set `WRITING_MCP_URL` in the environment Claude Code starts from (for a worktree slot, `http://127.0.0.1:412N/api/mcp/bridge/mcp`). The server must be reachable from the user's machine, so a shared server needs a public HTTPS URL.
+The CLI reads that username through `claude plugin configure writing@writing-marketplace --json`. You can override it with `--username` or `WRITING_USERNAME`. It talks to `https://mcp.writing.52-8-99-85.sslip.io` unless `--server` or `WRITING_URL` says otherwise (for a worktree slot, `http://127.0.0.1:412N`).
 
 Then, in a conversation about your project, run `/writing:clarify`.
+
+## Use the MCP server directly
+
+```sh
+claude mcp add --transport http writing https://mcp.writing.52-8-99-85.sslip.io/mcp \
+  --header "X-Username: <your-username>"
+```
+
+Then ask Claude to clarify your project. It calls `clarify_project`, gives you the story link and carries on. The clarification appears on the dashboard a few minutes later.
 
 ## Accounts
 
@@ -113,21 +138,32 @@ Live checks (they need `.env`):
 
 ## MCP tools
 
-| Tool | Called by | What it does |
-| --- | --- | --- |
-| `whoami` | anyone | The account (created on first use) and a dashboard sign-in link |
-| `start_clarification` | clarifier subagent | Opens a clarification with a title and brief, then runs the first agent turn |
-| `reply_to_research` | clarifier subagent | Answers questions by id, with `evidence_ids`, then runs the next turn |
-| `get_clarification` | anyone | Status, fields and report of one clarification |
-| `list_clarifications` | anyone | The user's clarifications with links |
+| Tool | What it does |
+| --- | --- |
+| `whoami` | The account (created on first use) and a dashboard sign-in link |
+| `clarify_project` | Starts an autonomous clarification from `title` and `context`, and returns `story_url` immediately. It never returns the result |
+| `get_clarification` | Status, fields and report of one clarification |
+| `list_clarifications` | The user's clarifications with links |
 
-Each takes an optional `username`, used only without the header. `POST /evidence` takes the per-research `evidence_token` that the tools return, so the CLI needs no username.
+Each takes an optional `username`, used only without the `X-Username` header.
+
+## CLI API
+
+The HTTP API the CLI uses. Every request needs the `X-Username` header.
+
+| Route | What it does |
+| --- | --- |
+| `GET /v1/whoami` | The account |
+| `POST /v1/clarifications` `{title, brief}` | Starts an interactive clarification; returns 202 with `research_id` |
+| `GET /v1/research/<id>` | `running`, `needs_answers` (open questions and an evidence upload token), `complete` (report, fields) or `failed` (error) |
+| `POST /v1/research/<id>/answers` `{answers: [{question_id, answer, evidence_ids?}]}` | Answers the open questions; returns 202 and starts the next turn |
+| `POST /evidence` `{token, messages}` | Verbatim chat snapshots for a run, authorized by its upload token |
 
 ## Tables
 
 - `users`: `id`, `username` (unique, case-insensitive)
 - `clarifications`: `user_id`, `title`, `status` (`researching`, `needs_answers`, `complete` or `failed`), the five fields and `report`
-- `research`: one research agent run per clarification for now. Its `field` column can later scope a run to one field. It also holds `status` and `evidence_token`.
+- `research`: one research agent run per clarification for now. Its `mode` is `interactive` (CLI: the user's Claude answers questions) or `autonomous` (MCP: no questions). Its `field` column can later scope a run to one field. It also holds `status` and `evidence_token`.
 - `research_events`: the run's sequential trace. Each row has an `actor` (`agent`, `user_agent` or `system`), a `kind` (`reasoning`, `text`, `tool_call`, `tool_result`, `question` or `answer`), an optional `field`, `content` and JSON `data`.
 - `evidence`: verbatim chat snapshots uploaded by the CLI. An answer event can carry several (`event_id`), the way a chat message carries attachments.
 

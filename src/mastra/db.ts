@@ -27,12 +27,14 @@ export const db: Client = createClient({ url: process.env.DATABASE_URL ?? `file:
 
 // Bump when the clarification tables change shape. Before real data exists,
 // an older version just drops and recreates them (users are kept).
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const ready = (async () => {
   await db.execute('PRAGMA foreign_keys = ON');
   const { rows } = await db.execute('PRAGMA user_version');
-  if (Number(rows[0]?.user_version ?? 0) < SCHEMA_VERSION) {
+  const version = Number(rows[0]?.user_version ?? 0);
+  // Versions before 3 predate real data: drop and recreate their clarification tables.
+  if (version < 3) {
     await db.executeMultiple(`
       DROP TABLE IF EXISTS evidence_links;
       DROP TABLE IF EXISTS evidence;
@@ -77,6 +79,9 @@ const ready = (async () => {
       status           TEXT NOT NULL DEFAULT 'running'
                        CHECK (status IN ('running','waiting','done','failed')),
       evidence_token   TEXT NOT NULL UNIQUE,
+      -- interactive: the user's Claude answers questions (CLI). autonomous: no
+      -- questions, the agent works from the context it was given (MCP).
+      mode             TEXT NOT NULL DEFAULT 'interactive' CHECK (mode IN ('interactive','autonomous')),
       created_at       TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS research_clarification ON research(clarification_id);
@@ -121,8 +126,15 @@ const ready = (async () => {
       PRIMARY KEY (event_id, evidence_id)
     );
 
-    PRAGMA user_version = ${SCHEMA_VERSION};
   `);
+  // Version 4 adds research.mode. Tables created above already have it; older ones get it here.
+  const cols = await db.execute("SELECT name FROM pragma_table_info('research')");
+  if (!cols.rows.some((r) => r.name === 'mode')) {
+    await db.execute(
+      "ALTER TABLE research ADD COLUMN mode TEXT NOT NULL DEFAULT 'interactive' CHECK (mode IN ('interactive','autonomous'))",
+    );
+  }
+  await db.execute(`PRAGMA user_version = ${SCHEMA_VERSION}`);
 })();
 
 const plain = <T>(row: Record<string, unknown>) => ({ ...row }) as T;
@@ -213,8 +225,10 @@ export type Research = {
   field: Field | null;
   status: ResearchStatus;
   evidence_token: string;
+  mode: ResearchMode;
   created_at: string;
 };
+export type ResearchMode = 'interactive' | 'autonomous';
 
 export type EventActor = 'agent' | 'user_agent' | 'system';
 export type EventKind = 'reasoning' | 'text' | 'tool_call' | 'tool_result' | 'question' | 'answer';
@@ -243,14 +257,28 @@ export type Evidence = {
   created_at: string;
 };
 
-export async function createResearch(clarificationId: number, field: Field | null = null): Promise<Research> {
+export async function createResearch(
+  clarificationId: number,
+  opts: { field?: Field | null; mode?: ResearchMode } = {},
+): Promise<Research> {
   const token = randomBytes(18).toString('base64url');
-  const r = await run('INSERT INTO research (clarification_id, field, evidence_token) VALUES (?, ?, ?)', [
+  const r = await run('INSERT INTO research (clarification_id, field, evidence_token, mode) VALUES (?, ?, ?, ?)', [
     clarificationId,
-    field,
+    opts.field ?? null,
     token,
+    opts.mode ?? 'interactive',
   ]);
-  return (await one<Research>('SELECT * FROM research WHERE id = ?', [Number(r.lastInsertRowid)]))!;
+  return (await getResearch(Number(r.lastInsertRowid)))!;
+}
+
+export async function getResearch(researchId: number): Promise<Research | null> {
+  return one<Research>('SELECT * FROM research WHERE id = ?', [researchId]);
+}
+
+/** Marks a run as running unless a turn already is. Returns false when another turn holds it. */
+export async function claimResearch(researchId: number): Promise<boolean> {
+  const r = await run("UPDATE research SET status = 'running' WHERE id = ? AND status != 'running'", [researchId]);
+  return r.rowsAffected > 0;
 }
 
 /** A research run, only if it belongs to one of this user's clarifications. */

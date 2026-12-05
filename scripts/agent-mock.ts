@@ -11,7 +11,7 @@ process.env.DATA_DIR = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'writing
 delete process.env.DATABASE_URL;
 
 const { setClarifierModelForTests } = await import('../src/mastra/agent/clarifier');
-const { startClarification, replyToResearch } = await import('../src/mastra/tools/clarifications');
+const svc = await import('../src/mastra/clarify-service');
 const db = await import('../src/mastra/db');
 
 // ---- scripted model (AI SDK LanguageModelV2) ----
@@ -131,37 +131,39 @@ setAdvisorModelForTests({
   },
 });
 
-// ---- run the loop through the real MCP tool functions ----
-const ctx = {} as any;
-const start: any = await startClarification.execute!(
-  { username: 'mocktest', title: 'Working title', brief: 'A tool that mirrors a hackathon chat back as five fields.' } as any,
-  ctx,
-);
+// ---- run the loop through the service the CLI API and MCP tool use ----
+const user = await db.getOrCreateUser('mocktest');
+const s1 = await svc.startClarification(user, {
+  title: 'Working title',
+  brief: 'A tool that mirrors a hackathon chat back as five fields.',
+  mode: 'interactive',
+});
+// The turn runs in the background; status reports running until it ends.
+assert.equal((await svc.researchStatus(user, s1.research_id)).status, 'running');
+await s1.done;
+const start: any = await svc.researchStatus(user, s1.research_id);
 console.log('start ->', start.status, start.questions);
 assert.equal(start.status, 'needs_answers');
 assert.equal(start.questions.length, 2);
 assert.ok(start.evidence_upload?.token);
 
-const user = await db.getOrCreateUser('mocktest');
 const ev = await db.addEvidence(start.research_id, [
   { session_id: 's1', message_uuid: 'u-1', message_role: 'user', message_timestamp: '2026-12-05T10:00:00Z', content: 'it is for people at their first hackathon' },
 ]);
-const reply: any = await replyToResearch.execute!(
-  {
-    username: 'mocktest',
-    research_id: start.research_id,
-    answers: [
-      { question_id: start.questions[0].id, answer: 'First-time hackathon participants.', evidence_ids: [ev[0].id] },
-      { question_id: start.questions[1].id, answer: 'They dropped the pitch-deck idea for now.', evidence_ids: [ev[0].id] },
-    ],
-  } as any,
-  ctx,
-);
+const r1 = await svc.replyToResearch(user, start.research_id, [
+  { question_id: start.questions[0].id, answer: 'First-time hackathon participants.', evidence_ids: [ev[0].id] },
+  { question_id: start.questions[1].id, answer: 'They dropped the pitch-deck idea for now.', evidence_ids: [ev[0].id] },
+]);
+// A second reply while the turn runs is refused.
+const busy = await svc.replyToResearch(user, start.research_id, [{ question_id: 1, answer: 'x' }]).catch((e: Error) => e);
+assert.ok(busy instanceof Error && /running|not waiting/.test(busy.message), 'concurrent reply refused');
+await r1.done;
+const reply: any = await svc.researchStatus(user, start.research_id);
 console.log('reply ->', reply.status);
 assert.equal(reply.status, 'complete', JSON.stringify(reply));
 assert.match(reply.report, /Pitch Mirror/);
 
-const detail = (await db.getClarificationDetail(user.id, start.clarification_id))!;
+const detail = (await db.getClarificationDetail(user.id, start.story_id))!;
 assert.equal(detail.clarification.title, 'Pitch Mirror');
 assert.equal(detail.clarification.status, 'complete');
 for (const f of db.FIELDS) assert.ok(detail.clarification[f], `field ${f} saved`);
@@ -205,10 +207,28 @@ const limited: any = await askUserAgent.execute!({ questions: [{ question: 'one 
 assert.match(String(limited?.message ?? JSON.stringify(limited)), /No questions left/, 'round limit enforced');
 
 // Another user can't reach this research.
-const other = await replyToResearch.execute!(
-  { username: 'intruder', research_id: start.research_id, answers: [{ question_id: 1, answer: 'x' }] } as any,
-  ctx,
-).catch((e: Error) => e);
+const intruder = await db.getOrCreateUser('intruder');
+const other = await svc.replyToResearch(intruder, start.research_id, [{ question_id: 1, answer: 'x' }]).catch((e: Error) => e);
 assert.ok(other instanceof Error && /No research/.test(other.message), 'other user is refused');
+const otherStatus = await svc.researchStatus(intruder, start.research_id).catch((e: Error) => e);
+assert.ok(otherStatus instanceof Error, 'other user cannot read status');
+
+// Autonomous (MCP) run: no questions, finishes by itself.
+const a1 = await svc.startClarification(user, { title: 'Async', brief: 'Pitch Mirror, from an MCP context dump.', mode: 'autonomous' });
+await a1.done;
+const auto: any = await svc.researchStatus(user, a1.research_id);
+console.log('autonomous ->', auto.status);
+assert.equal(auto.status, 'complete', JSON.stringify(auto));
+assert.equal(auto.mode, 'autonomous');
+const noAnswers = await svc.replyToResearch(user, a1.research_id, [{ question_id: 1, answer: 'x' }]).catch((e: Error) => e);
+assert.ok(noAnswers instanceof Error && /autonomous/.test(noAnswers.message), 'autonomous run takes no answers');
+const c3 = await db.createClarification(user.id, 'Autonomous guard');
+const r3 = await db.createResearch(c3.id, { mode: 'autonomous' });
+const rc3 = new RequestContext();
+rc3.set(CTX.userId, user.id);
+rc3.set(CTX.clarificationId, c3.id);
+rc3.set(CTX.researchId, r3.id);
+const asked: any = await askUserAgent.execute!({ questions: [{ question: 'who?' }] } as any, { requestContext: rc3 } as any).catch((e: Error) => e);
+assert.match(String(asked?.message ?? JSON.stringify(asked)), /autonomous/, 'ask_user_agent refuses in autonomous runs');
 
 console.log('\nagent loop mock test passed');

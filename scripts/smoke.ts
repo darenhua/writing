@@ -94,4 +94,13 @@ assert.match(r.headers.get('set-cookie') ?? '', /writing_session=;/);
 assert.equal(r.headers.get('location'), '/login');
 console.log('redirects, forged cookie and logout checked');
 
+// ---- CLI API: same username, separate entry point ----
+r = await fetch(`${base}/v1/whoami`);
+assert.equal(r.status, 401);
+r = await fetch(`${base}/v1/whoami`, { headers: { 'X-Username': `ALICE-${suffix}` } });
+assert.equal((await r.json()).user_id, a.user_id);
+r = await fetch(`${base}/v1/research/999999`, { headers: { 'X-Username': `alice-${suffix}` } });
+assert.equal(r.status, 404);
+console.log('CLI API: 401 without a username, same account with one, 404 for unknown runs');
+
 console.log('\nauth smoke test passed');

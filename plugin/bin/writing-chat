@@ -1,17 +1,28 @@
 #!/usr/bin/env node
-// writing-chat: read the parent Claude Code conversation from its transcript and
-// upload verbatim message snapshots as evidence. No npm deps; works as ESM or CJS.
+// writing-chat: read the parent Claude Code conversation from its transcript, upload
+// verbatim message snapshots as evidence, and hold the back-and-forth with the writing
+// server's research agent (start / status / reply). No npm deps; works as ESM or CJS.
 
 const HELP = {
-  main: `writing-chat - read this Claude Code session's transcript and attach messages as evidence.
+  main: `writing-chat - read this Claude Code session's transcript, and talk to the writing server's research agent.
 
 Usage: writing-chat <command> [options]
 
-Commands:
+Reading the conversation:
   sessions                     List sessions in the project dir, newest first.
   messages [filters]           List conversational messages (user prompts, assistant replies).
   show <uuid...>               Print the full text of messages.
-  attach --url U --token T <uuid...>   Upload exact message text as evidence.
+
+Talking to the research agent (waits for each turn, up to ~100 s per call):
+  whoami                       Which account the CLI uses.
+  start --title T --brief B    Open a clarification; prints the agent's first questions.
+  status <research_id> [--wait]   Where a research run is: running, needs_answers, complete or failed.
+  attach --research <id> <uuid...>   Upload exact message text as evidence; prints evidence_ids.
+  reply <research_id> --answers-file F   Answer the open questions; prints the next questions or the report.
+
+Account and server:
+  --username <name>   Default $WRITING_USERNAME, else the writing plugin's username setting.
+  --server <url>      Default $WRITING_URL, else https://mcp.writing.52-8-99-85.sslip.io.
 
 Global options:
   --session <id>      Session id (default $CLAUDE_CODE_SESSION_ID, else newest .jsonl).
@@ -35,8 +46,21 @@ Tool calls, tool results, thinking, meta lines and <system-reminder> blocks are 
 Example: writing-chat messages --role user --grep 'deadline|demo' --last 20`,
   show: `writing-chat show <uuid...> [--json]
 Print the full, exact text of each message (short id, full uuid or unique prefix).`,
-  attach: `writing-chat attach --url <evidence-url> --token <token> <uuid...> [--json]
-Resolve each uuid to its message and POST the exact transcript text to the evidence URL.
+  whoami: `writing-chat whoami [--json]
+Print the account (username) and server the CLI talks to, and a dashboard sign-in link.`,
+  start: `writing-chat start --title <name> (--brief <text> | --brief-file <path>) [--no-wait] [--json]
+Open a clarification with the research agent. The brief is 3-6 sentences from the conversation:
+what the project is, who it is for and why. Waits for the agent's first turn, then prints
+research_id and the questions (or 'running' if the turn takes longer; then use status --wait).`,
+  status: `writing-chat status <research_id> [--wait] [--json]
+Print the run's state. needs_answers: the open questions (id, field, text). complete: the report
+and story URL. failed: the error. --wait polls while it is running (up to --timeout seconds, default 100).`,
+  reply: `writing-chat reply <research_id> (--answers-file <path> | --answers <json>) [--no-wait] [--json]
+Answer the open questions. The JSON is [{"question_id": 12, "answer": "...", "evidence_ids": [4, 5]}, ...],
+one entry per question. Then waits for the next turn and prints the next questions or the report.`,
+  attach: `writing-chat attach --research <research_id> <uuid...> [--json]
+       writing-chat attach --url <evidence-url> --token <token> <uuid...> [--json]
+Resolve each uuid to its message and POST the exact transcript text as evidence for the run.
 All uuids are resolved before upload; a missing or ambiguous id aborts with no upload.
 Prints one 'evidence <id>  <short uuid>  <role>  <text>' line per message, then
 'evidence_ids: 4,5,6'. Exit code is non-zero on any error.`,
@@ -48,7 +72,13 @@ const OPTIONS = {
   grep: { type: 'string', multiple: true }, last: { type: 'string' },
   around: { type: 'string' }, context: { type: 'string' }, full: { type: 'boolean' },
   'max-chars': { type: 'string' }, url: { type: 'string' }, token: { type: 'string' },
+  username: { type: 'string' }, server: { type: 'string' }, title: { type: 'string' },
+  brief: { type: 'string' }, 'brief-file': { type: 'string' }, research: { type: 'string' },
+  answers: { type: 'string' }, 'answers-file': { type: 'string' }, wait: { type: 'boolean' },
+  'no-wait': { type: 'boolean' }, timeout: { type: 'string' },
 };
+const DEFAULT_SERVER = 'https://mcp.writing.52-8-99-85.sslip.io';
+const PLUGIN_ID = 'writing@writing-marketplace';
 
 class UsageError extends Error {}
 const fail = (msg) => { throw new UsageError(msg); };
@@ -160,6 +190,95 @@ async function main() {
     return print(rows, rows.map((r) => `${r.id}  ${r.modified}  ${String(r.messages).padStart(4)} msgs  ${r.first_prompt}`).join('\n'));
   }
 
+
+  // ---------- talking to the research agent ----------
+
+  const server = (opts.server || process.env.WRITING_URL || DEFAULT_SERVER).replace(/\/+$/, '');
+  let cachedUser = null;
+  const username = async () => {
+    if (cachedUser) return cachedUser;
+    let name = opts.username || process.env.WRITING_USERNAME;
+    if (!name) {
+      // The writing plugin's username setting, read through Claude Code itself.
+      const { execFileSync } = await import('node:child_process');
+      try {
+        const out = execFileSync('claude', ['plugin', 'configure', PLUGIN_ID, '--json'], { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'ignore'] });
+        name = JSON.parse(out).inputs?.username;
+      } catch {}
+    }
+    if (!name) fail(`no username. Set it with /plugin configure ${PLUGIN_ID}, or pass --username / set WRITING_USERNAME.`);
+    return (cachedUser = name);
+  };
+  const api = async (method, route, body) => {
+    const headers = { 'X-Username': await username() };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    let res, text;
+    try {
+      res = await fetch(server + route, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+      text = await res.text();
+    } catch (e) { fail(`could not reach ${server}: ${e.cause ? e.cause.message || e.cause.code : e.message}`); }
+    let data;
+    try { data = JSON.parse(text); } catch { fail(`${server}${route} returned ${res.status} non-JSON: ${text.slice(0, 200)}`); }
+    if (!res.ok) fail(`${route}: ${res.status} ${data.error || text.slice(0, 300)}`);
+    return data;
+  };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const waitFor = async (id) => {
+    const limit = (opts.timeout !== undefined ? toInt(opts.timeout, 'timeout') : 100) * 1000;
+    const t0 = Date.now();
+    let st = await api('GET', `/v1/research/${id}`);
+    while (st.status === 'running' && Date.now() - t0 < limit) { await sleep(3000); st = await api('GET', `/v1/research/${id}`); }
+    return st;
+  };
+  const showStatus = (st) => {
+    const lines = [`research_id: ${st.research_id}   story: ${st.story_url}`, `status: ${st.status}`];
+    if (st.status === 'running') lines.push(`The research agent is still thinking. Run: writing-chat status ${st.research_id} --wait`);
+    if (st.status === 'needs_answers') {
+      lines.push(`round ${st.round} of ${st.max_rounds}. Answer every question:`);
+      for (const q of st.questions) lines.push(`  question ${q.id}${q.field ? ` [${q.field}]` : ''}: ${q.question}`);
+      lines.push(`Attach quotes: writing-chat attach --research ${st.research_id} <uuid...>   Answer: writing-chat reply ${st.research_id} --answers-file <path>`);
+    }
+    if (st.status === 'complete') lines.push('', st.report || '(no report)');
+    if (st.status === 'failed') lines.push(`error: ${st.error}`);
+    return print(st, lines.join('\n'));
+  };
+  const readText = (inline, file, name) => {
+    if (inline !== undefined) return inline;
+    if (file === '-') return fs.readFileSync(0, 'utf8');
+    if (file) { try { return fs.readFileSync(file, 'utf8'); } catch (e) { fail(`cannot read ${file}: ${e.message}`); } }
+    fail(`${name} needed`);
+  };
+  const researchArg = (v) => { if (!/^\d+$/.test(v || '')) fail('give the research_id (a number)'); return Number(v); };
+
+  if (cmd === 'whoami') {
+    const me = await api('GET', '/v1/whoami');
+    return print({ ...me, server }, `username: ${me.username}\nserver: ${server}\ndashboard: ${me.dashboard_url}`);
+  }
+  if (cmd === 'start') {
+    if (!opts.title) fail('start needs --title');
+    const brief = readText(opts.brief, opts['brief-file'], '--brief or --brief-file');
+    const started = await api('POST', '/v1/clarifications', { title: opts.title, brief });
+    if (opts['no-wait']) return print(started, `research_id: ${started.research_id}  status: running`);
+    return showStatus(await waitFor(started.research_id));
+  }
+  if (cmd === 'status') {
+    const id = researchArg(args[0]);
+    return showStatus(opts.wait ? await waitFor(id) : await api('GET', `/v1/research/${id}`));
+  }
+  if (cmd === 'reply') {
+    const id = researchArg(args[0]);
+    let answers;
+    try { answers = JSON.parse(readText(opts.answers, opts['answers-file'], '--answers or --answers-file')); } catch (e) {
+      if (e instanceof UsageError) throw e;
+      fail(`answers must be JSON: ${e.message}`);
+    }
+    if (!Array.isArray(answers)) answers = answers && answers.answers;
+    if (!Array.isArray(answers) || !answers.length) fail('answers must be a non-empty JSON array of {question_id, answer, evidence_ids?}');
+    await api('POST', `/v1/research/${id}/answers`, { answers });
+    if (opts['no-wait']) return print({ research_id: id, status: 'running' }, `research_id: ${id}  status: running`);
+    return showStatus(await waitFor(id));
+  }
+
   const session = resolveSession();
   const msgs = loadMessages(session.file, session.id);
 
@@ -196,7 +315,14 @@ async function main() {
   }
 
   if (cmd === 'attach') {
-    if (!opts.url) fail('attach needs --url <evidence-url>');
+    if (opts.research) {
+      // Look up the run's upload token; uploads go to this server's /evidence.
+      const st = await api('GET', `/v1/research/${researchArg(opts.research)}`);
+      if (!st.evidence_upload) fail(`research ${opts.research} is ${st.status}; evidence can only be attached while it needs answers`);
+      opts.url = `${server}/evidence`;
+      opts.token = st.evidence_upload.token;
+    }
+    if (!opts.url) fail('attach needs --research <research_id> (or --url and --token)');
     if (!opts.token) fail('attach needs --token <token>');
     if (!args.length) fail('attach needs at least one uuid');
     const hits = resolveIds(msgs, args);

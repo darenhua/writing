@@ -44,6 +44,12 @@
         },
         {
           "path": "/dashboard/*"
+        },
+        {
+          "path": "/v1/*"
+        },
+        {
+          "path": "/evidence"
         }
       ]
     },

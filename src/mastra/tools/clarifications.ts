@@ -1,97 +1,42 @@
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
-import { runTurn, type TurnResult } from '../agent/run';
-import {
-  FIELDS,
-  appendEvent,
-  attachEvidence,
-  createClarification,
-  createResearch,
-  findClarification,
-  findResearch,
-  listClarifications,
-  type Research,
-} from '../db';
-import { dashboardLink, publicUrl, resolveUser } from '../identity';
+import { startClarification } from '../clarify-service';
+import { FIELDS, findClarification, listClarifications } from '../db';
+import { dashboardLink, resolveUser } from '../identity';
 import { usernameArg } from './whoami';
 
-// Tools for the user's Claude Code subagent. A clarification is a conversation
-// between that subagent and the server's research agent: start_clarification
-// opens it, then reply_to_research answers each round of questions until the
-// agent returns status "complete" with the report.
+// MCP tools. Over MCP a clarification is fire-and-forget: clarify_project hands
+// the research agent the context once and returns at once; the agent works
+// without asking questions and the result appears on the user's dashboard.
+// The back-and-forth version (questions answered from the user's real chat)
+// runs through the writing plugin's clarifier subagent and the CLI instead.
 
-async function respond(username: string, research: Research, turn: TurnResult) {
-  const url = dashboardLink(username, `/stories/${research.clarification_id}`);
-  const base = { clarification_id: research.clarification_id, research_id: research.id, dashboard_url: url };
-  if (turn.status === 'needs_answers') {
-    return {
-      ...base,
-      ...turn,
-      evidence_upload: { url: `${publicUrl()}/evidence`, token: research.evidence_token },
-      next:
-        'Answer every question from the user\'s conversation. Upload supporting messages with `writing-chat attach`, then call reply_to_research with one answer per question id and its evidence_ids.',
-    };
-  }
-  return { ...base, ...turn };
-}
+export const clarifyProject = createTool({
+  id: 'clarify_project',
+  description: `Starts a clarification of the user's project (ideal user, user objective, problem, solution, subproblems) in the background and returns immediately. It does NOT return the result.
 
-export const startClarification = createTool({
-  id: 'start_clarification',
-  description:
-    "Opens a clarification of the user's project with the server's research agent. Send a short brief of what the project is, from the user's conversation. Returns the agent's first questions (status needs_answers), or the finished report.",
+Pass everything relevant from this conversation in \`context\`: what the project is, who it's for and why, in the user's own words where you can quote them; what they decided, what they dropped or changed their mind about (later decisions win), and what is still open. Don't embellish or fill gaps; say what wasn't discussed.
+
+After calling it, tell the user the clarification is being written and give them \`story_url\`, where it will appear in a few minutes. Then carry on with the conversation. Don't wait for it, don't poll, and don't call get_clarification in a loop.`,
   inputSchema: z.object({
     username: usernameArg,
     title: z.string().min(1).max(120).describe('Working name of the project.'),
-    brief: z
+    context: z
       .string()
       .min(1)
-      .describe("What the project is, who it's for and why, in a few sentences, from the user's conversation. Don't embellish."),
+      .max(20_000)
+      .describe("Everything relevant from the conversation, as described above. Quote the user's own words where you can."),
   }),
-  execute: async ({ username, title, brief }, context) => {
-    const user = await resolveUser(context, username);
-    const c = await createClarification(user.id, title);
-    const research = await createResearch(c.id);
-    await appendEvent(research.id, { actor: 'user_agent', kind: 'answer', content: brief });
-    return respond(user.username, research, await runTurn(user.id, research));
-  },
-});
-
-export const replyToResearch = createTool({
-  id: 'reply_to_research',
-  description:
-    "Answers the research agent's questions. Give one answer per question id. Attach evidence_ids from `writing-chat attach` to show the user's own words. Returns the next questions or the finished report.",
-  inputSchema: z.object({
-    username: usernameArg,
-    research_id: z.number(),
-    answers: z
-      .array(
-        z.object({
-          question_id: z.number().describe('The id of the question being answered.'),
-          answer: z
-            .string()
-            .min(1)
-            .describe("What the conversation shows. Say plainly if it doesn't cover this. Don't guess for the user."),
-          evidence_ids: z.array(z.number()).optional().describe('Evidence uploaded for this answer.'),
-        }),
-      )
-      .min(1),
-  }),
-  execute: async ({ username, research_id, answers }, context) => {
-    const user = await resolveUser(context, username);
-    const research = await findResearch(user.id, research_id);
-    if (!research) throw new Error(`No research ${research_id} for ${user.username}.`);
-    if (research.status === 'done') throw new Error('This clarification is already complete. Start a new one to revise it.');
-    if (research.status === 'running') throw new Error('The research agent is still working on the last reply.');
-    for (const a of answers) {
-      const event = await appendEvent(research.id, {
-        actor: 'user_agent',
-        kind: 'answer',
-        content: a.answer,
-        data: { question_id: a.question_id },
-      });
-      if (a.evidence_ids?.length) await attachEvidence(research.id, event.id, a.evidence_ids);
-    }
-    return respond(user.username, research, await runTurn(user.id, research));
+  execute: async ({ username, title, context }, ctx) => {
+    const user = await resolveUser(ctx, username);
+    // Fire and forget: the run continues after this returns.
+    const started = await startClarification(user, { title, brief: context, mode: 'autonomous' });
+    return {
+      story_id: started.story_id,
+      status: 'started',
+      story_url: dashboardLink(user.username, `/stories/${started.story_id}`),
+      message: 'The clarification is being written in the background. Give the user story_url and continue; do not wait or poll.',
+    };
   },
 });
 
