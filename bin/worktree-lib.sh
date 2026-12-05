@@ -6,6 +6,9 @@ MAIN_REPO="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=abs
 MAIN_REPO="$(dirname "$MAIN_REPO")"
 WORKTREE_BASE="${WRITING_WORKTREE_BASE:-$HOME/code/writing-worktrees}"
 HERDR_SESSION_NAME="${PDEV_HERDR_SESSION:-org}"
+# pdev gives each project its own block of 100 ports (writing 4120, the next project 4220, ...).
+# Only new slots use it: existing slots keep the absolute ports in their .worktree-instance.
+PORT_BASE="${PDEV_PORT_BASE:-4120}"
 
 hd() { herdr --session "$HERDR_SESSION_NAME" "$@"; }
 
