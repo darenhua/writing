@@ -25,7 +25,6 @@
       "port_offset": 1,
       "start": "/usr/bin/env MASTRA_AUTO_DETECT_URL=true MASTRA_STUDIO_PATH=.mastra/output/studio MASTRA_HIDE_CLOUD_CTA=true MASTRA_TELEMETRY_DISABLED=true /usr/bin/node .mastra/output/index.mjs",
       "health": "/health",
-      "auth": "basic",
       "allowed_origins": [],
       "routes": [
         {

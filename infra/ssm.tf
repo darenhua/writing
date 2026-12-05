@@ -12,8 +12,7 @@ resource "aws_ssm_parameter" "servers" {
       health = "${local.base_url}/health"
     },
     {
-      # Mastra Studio behind Caddy basic auth (user daren, password in
-      # Secrets Manager pdev/writing/dashboard); /health stays public.
+      # Mastra Studio, public (no login); POSTs only from its own origin.
       name   = "dashboard"
       url    = "${local.dashboard_url}/"
       health = "${local.dashboard_url}/health"

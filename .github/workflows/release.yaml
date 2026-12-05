@@ -155,13 +155,12 @@ jobs:
                     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}')
                   echo "$body" | head -c 400; echo
                   grep -q '"name":"hello"' <<<"$body"
-                  # Studio: health is public; everything else needs credentials.
-                  # CI cannot read the password, so it checks the lock, not the key.
+                  # Studio is public on its own hostname (no login, own-origin POSTs only).
                   code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$DASHBOARD_URL/health")
                   echo "dashboard GET /health -> $code"; [ "$code" = 200 ]
                   for path in / /api/agents; do
                     code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$DASHBOARD_URL$path")
-                    echo "dashboard GET $path without credentials -> $code"; [ "$code" = 401 ]
+                    echo "dashboard GET $path -> $code"; [ "$code" = 200 ]
                   done
                   code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$BASE_URL/api/agents")
                   echo "mcp GET /api/agents -> $code"; [ "$code" = 404 ]
@@ -169,5 +168,5 @@ jobs:
                     echo '### Deployed'
                     echo "- ref: \`$REF\`"
                     echo "- MCP: $BASE_URL/mcp"
-                    echo "- Dashboard: $DASHBOARD_URL/ (basic auth; password in pdev/writing/dashboard)"
+                    echo "- Dashboard: $DASHBOARD_URL/ (Mastra Studio, no login)"
                   } >> "$GITHUB_STEP_SUMMARY"
