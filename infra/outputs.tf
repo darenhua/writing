@@ -6,12 +6,8 @@ output "health_url" {
   value = "${local.base_url}/health"
 }
 
-output "instance_id" {
-  value = aws_instance.host.id
-}
-
-output "public_ip" {
-  value = aws_eip.host.public_ip
+output "deploy_document" {
+  value = aws_ssm_document.deploy.name
 }
 
 output "github_plan_role_arn" {

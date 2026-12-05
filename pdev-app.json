@@ -1,0 +1,15 @@
+{
+  "build": "npm ci --include=dev --no-audit --no-fund --loglevel=error && npm run build",
+  "allowed_origins": ["https://claude.ai", "https://claude.com"],
+  "servers": {
+    "mcp": {
+      "port_offset": 0,
+      "start": "/usr/bin/node .mastra/output/index.mjs",
+      "health": "/health",
+      "routes": [
+        { "path": "/mcp", "upstream_path": "/api/mcp/bridge/mcp", "stream": true },
+        { "path": "/health", "origin_check": false }
+      ]
+    }
+  }
+}
