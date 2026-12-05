@@ -1,7 +1,7 @@
 import { Agent } from '@mastra/core/agent';
 import { clarifySkill, presentSkill } from './skills';
 import { agentTools } from './tools';
-import { MASTER_MODEL, resolveModel } from './model';
+import { MASTER_MODEL, loopModels } from './model';
 
 // The loop agent runs on a fast model (MASTER_MODEL, default "vertex/gemini-3.8-flash"):
 // it gathers information from the user's Claude and keeps the books. The deep synthesis is
@@ -21,8 +21,9 @@ export const clarifier = new Agent({
   name: 'Clarifier',
   description: "Researches a user's hackathon project through their Claude and writes a five-field clarification.",
   // Resolved per call, so a missing key fails one turn (logged in the trace)
-  // instead of crashing the server at startup.
-  model: () => (modelOverride ?? resolveModel(MASTER_MODEL)) as any,
+  // instead of crashing the server at startup. A Mastra model list: MASTER_MODEL with
+  // retries and exponential backoff, then MASTER_MODEL_FALLBACK (see model.ts).
+  model: () => (modelOverride ?? loopModels()) as any,
   instructions: `
 You are the research agent behind the writing server. You write clarifications: a mirror of what a user thinks about their hackathon project, in five fields (ideal user, user objective, problem, solution, subproblems).
 

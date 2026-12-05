@@ -5,10 +5,15 @@ import { dirname, join } from 'node:path';
 
 // SQLite via libsql. The build runs from .mastra/output, so a relative path would
 // land there. By default the data directory is data/ in the checkout root (each
-// worktree slot gets its own). Without a git checkout (a deployed build), it is
-// data/ under the working directory. DATA_DIR or DATABASE_URL override both.
+// worktree slot gets its own). Without a git checkout, it is data/ under the
+// working directory. With an absolute file: DATABASE_URL (production), it is that
+// file's directory. DATA_DIR overrides all of these.
 function findDataDir(): string {
   if (process.env.DATA_DIR) return process.env.DATA_DIR;
+  // Production sets DATABASE_URL=file:/var/lib/apps/<p>/<p>.db: keep the session
+  // secret next to it, where it survives deploys and the app can write.
+  const file = process.env.DATABASE_URL?.match(/^file:(\/.+)$/)?.[1];
+  if (file) return dirname(file);
   let dir = process.cwd();
   while (!existsSync(join(dir, '.git')) && dirname(dir) !== dir) dir = dirname(dir);
   return join(existsSync(join(dir, '.git')) ? dir : process.cwd(), 'data');

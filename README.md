@@ -81,18 +81,35 @@ Data lives in SQLite at `data/app.db` in the checkout root, so each worktree slo
 
 ## The research agent
 
-`src/mastra/agent/` holds the agent and its parts:
+`src/mastra/agent/` holds the agent and its parts. The work is split in two:
 
-- **`clarifier.ts`**: the Mastra agent. It uses `MASTER_MODEL`, default `vertex/gemini-4-neon`: Gemini 4 Neon on Vertex AI express mode, which needs `GOOGLE_VERTEX_API_KEY` in `.env` (see `.env.example`; on the pdev box `.env` is a symlink to `~/secret/.env`). Any Mastra model string also works, for example `anthropic/claude-opus-5-5` with `ANTHROPIC_API_KEY`. To bill Gemini to Google Cloud instead, set `MASTER_MODEL=vertex/<model>` with `GOOGLE_VERTEX_API_KEY` plus `GOOGLE_VERTEX_PROJECT` (calls then go to that project's `global` endpoint, where gemini-4-* is served; without a project, a key alone routes to us-central1, which doesn't serve it), or `GOOGLE_VERTEX_PROJECT` plus Application Default Credentials; `model.ts` builds that model with `@ai-sdk/google-vertex`. Gemini's thought summaries are requested and logged as "Thinking" in the trace.
-- **`skills.ts`**: its two skills.
-  - `clarify-project`: how to research and write the five fields as a mirror of the user's thinking, not a pitch.
+- The **loop agent** (`clarifier.ts`) runs on a fast model. It holds the back-and-forth with the user's Claude over MCP (asking questions with `ask_user_agent` and getting answers and quotes back each turn) and does all the bookkeeping through its tools.
+- The **advisor** (`advisor.ts`) is pure thinking: one call to a stronger, slower model with the whole research log. It returns an organized synthesis (draft fields, what's uncertain, what changed, what's still worth asking). It has no tools and never writes to the database; the loop agent decides what to save from it.
+
+Files:
+
+- **`model.ts`**: builds models from specs.
+  - `vertex/<model>` is Gemini on Vertex AI: `GOOGLE_VERTEX_API_KEY` plus `GOOGLE_VERTEX_PROJECT`. Calls go to that project's `global` endpoint, the only place gemini-4-* is served; a key alone routes to us-central1. `GOOGLE_VERTEX_PROJECT` plus Application Default Credentials also works. Any other Mastra model string (such as `anthropic/claude-opus-5-5`) is passed through.
+  - **Retries go through Mastra's model list** (`ModelWithRetries[]`). Each entry is retried with exponential backoff (1 s, 2 s, 4 s, capped at 10 s), then the next entry is tried. The loop uses `MASTER_MODEL` with `MASTER_MODEL_RETRIES` (default 1), then `MASTER_MODEL_FALLBACK` (default `vertex/gemini-3.5-flash`, or `none`). All calls use the `global` endpoint, which draws on worldwide shared capacity.
+  - Our tier runs on shared capacity, which fails in two ways. A 429 is an error, so it is retried. A slow 200 is not: Vertex queues the request and answers much later. Measured on 2026-12-05: Gemini 4 Neon took 93–140 s and Carbon 220 s to return about 95 tokens, and flash took up to 40 s. So each request gets a first-output timeout (`MASTER_MODEL_TIMEOUT_MS`, default 20 s; advisor `ADVISOR_TIMEOUT_MS`, default 120 s). When it passes, the request is aborted with a retryable `ModelQueueTimeoutError`.
+  - Thought summaries (`includeThoughts`) are always requested and logged as "Thinking" in the trace. The loop uses `MASTER_THINKING_LEVEL`, default `low` (turns of about 3–7 s). `low` often returns no thought summary, though the agent's plain-text reasoning is still logged. `medium` returns a summary more often but takes about 6–11 s per turn.
+- **`clarifier.ts`**: the loop agent, on `MASTER_MODEL` (default `vertex/gemini-3.8-flash`). The `clarify-project` guide is part of its instructions, so a turn doesn't spend a model call loading it. The agent is told to make all of a turn's tool calls in one response and to keep it short, because response length sets latency (about 60–100 output tokens/s).
+- **`advisor.ts`**: `consultAdvisor()`, one streamed call to `ADVISOR_MODEL` (default `vertex/gemini-4-neon`) with one retry. If it still has no answer, the loop model gives the advice instead, and the tool result says so.
+- **`skills.ts`**: two skills.
+  - `clarify-project`: how to research and write the five fields as a mirror of the user's thinking, not a pitch. It is inlined in the instructions and also loadable.
   - `present-clarification`: the compact table report.
-- **`tools.ts`**: its database tools: `read_clarification`, `write_field`, `set_title`, `ask_user_agent`, `complete` and `list_past_clarifications`. The user and clarification they act on come from server-set request context, never from the model.
+- **`tools.ts`**: the loop agent's tools: `read_clarification`, `write_field`, `set_title`, `ask_user_agent`, `consult_advisor` (at most 2 per research run; the result includes the advisor's thought summary), `complete` and `list_past_clarifications`. The user and clarification they act on come from server-set request context, never from the model.
 - **`run.ts`**: one turn.
   - Rebuilds the prompt from the research log.
-  - Runs the agent, writing every step to the trace as it happens: reasoning, text, each tool call and result, questions.
+  - Streams the agent, writing every step to the trace as it happens: reasoning, text, each tool call and result, questions.
+  - Stops right after `ask_user_agent` or `complete`.
   - Returns `needs_answers` with question ids, `complete` with the report, or `failed`.
   - After `MAX_RESEARCH_ROUNDS` rounds of questions (default 6), it tells the agent to finish with what it has.
+
+Live checks (they need `.env`):
+
+- `npm run check:model` makes one call to the loop model.
+- `npm run check:turn` runs a realistic first turn in a throwaway database and prints per-call timing, tokens, the trace and the questions. Add `-- --advise` to also answer those questions with quotes and time one advisor call.
 
 ## MCP tools
 
