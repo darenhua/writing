@@ -12,7 +12,7 @@ Claude Code (user)                         writing server (Mastra)
                       │   └── questions ◀────────  (status needs_answers | complete)
                       └─ writing-chat CLI ──POST /evidence──▶ verbatim chat snapshots
                                                                 │
-                         browser ─▶ /dashboard ◀── clarifications, research trace, evidence
+                         browser ─▶ /stories, /research ◀── clarifications, research trace, evidence
 ```
 
 1. The `/writing:clarify` skill starts the plugin's `clarifier` subagent, so the long back-and-forth stays out of the main conversation.
@@ -73,7 +73,7 @@ There are no passwords yet. A username is the whole account: 2 to 32 letters, di
 
 **Over MCP**, the plugin sends the username from its settings as the `X-Username` header, and `server.mcpOptions.setRequestAuth` turns it into the request's auth info. Without the header (for example, a hand-added MCP server), tools take a `username` argument and Claude asks for it. When both are present the header wins, so a model can't switch accounts by passing another name.
 
-**In the browser**, `/login` takes a username and sets a signed session cookie: an HMAC over the user id, valid for 90 days. `/dashboard` shows that account; it lists that user's clarifications, each with its research trace. `whoami` returns a one-click sign-in link (`/login?username=<name>&next=/dashboard`). That's no weaker than the form, since the form only needs the username too.
+**In the browser**, `/login` is a single username field; it sets a signed session cookie (an HMAC over the user id, valid for 90 days) and returns you to the page you came from. `whoami` returns a one-click sign-in link (`/login?username=<name>&next=/stories`). That's no weaker than the form, since the form only needs the username too.
 
 Since a username is all it takes, anyone who knows yours can act as you. Treat this as identification, not authentication, until real auth (OAuth) lands.
 
@@ -131,11 +131,16 @@ Each takes an optional `username`, used only without the header. `POST /evidence
 - `research_events`: the run's sequential trace. Each row has an `actor` (`agent`, `user_agent` or `system`), a `kind` (`reasoning`, `text`, `tool_call`, `tool_result`, `question` or `answer`), an optional `field`, `content` and JSON `data`.
 - `evidence`: verbatim chat snapshots uploaded by the CLI. An answer event can carry several (`event_id`), the way a chat message carries attachments.
 
-The dashboard shows each run as a group chat:
+The dashboard is plain HTML (no colors, no client scripts). A sidebar has **Stories**, **Research** and a **Log in** / **Log out** button. Every page needs a signed-in user and otherwise sends you to `/login` and back.
 
-- The research agent's messages and questions are on the left. Its thinking is collapsed, and tool calls are dim rows.
-- "Your Claude" answers are on the right, with their evidence shown as quote cards.
-- Each field links to just its part of the trace.
+| Page | Shows |
+| --- | --- |
+| `/stories` | The user's clarifications (stories): title, status, number of research runs, last update |
+| `/stories/<id>` | The five fields, each with a "Why" link into the research log filtered to that field; the report; the story's research runs |
+| `/research` | Every research run: its story (linked), the fields it covers, status, rounds of questions, quotes, start time |
+| `/research/<id>` | The run as a chat: the research agent's messages and numbered questions on the left, "Your Claude" answers on the right with their quoted evidence attached, and collapsed thinking and tool calls in between. `?field=` shows one field's part |
+
+Old `/dashboard` links redirect to `/stories`.
 
 ## Test
 
@@ -194,7 +199,7 @@ src/mastra/
   session.ts          signed session cookies
   agent/              research agent, its skills, tools and turn runner
   evidence-route.ts   POST /evidence for the CLI
-  dashboard/          /login, /logout, /dashboard pages, research trace view
+  dashboard/          /login, /logout, /stories and /research pages
   mcp/bridge.ts       MCPServer that exposes only the listed tools
   tools/              whoami and the clarification tools
 .claude-plugin/       marketplace.json
@@ -210,7 +215,7 @@ Production runs on the shared pdev apps host behind Caddy, at `https://mcp.writi
 ## Not done yet
 
 - Real auth: usernames identify people but aren't verified, so the public `/mcp` endpoint is still effectively unauthenticated. Next: OAuth per the MCP authorization spec.
-- Production routes only `/mcp` and `/health` on the MCP host, so `/login` and `/dashboard` are reachable only through the dashboard host, where Mastra Studio also lives. Give them a route of their own before sharing sign-in links.
+- Production routes only `/mcp` and `/health` on the MCP host, so `/login`, `/stories` and `/research` are reachable only through the dashboard host, where Mastra Studio also lives. Give them a route of their own before sharing sign-in links.
 - Production storage: the server writes SQLite under `data/`. On the host, set `DATA_DIR` (or `DATABASE_URL`) to a path that survives deploys, or move to the Postgres database the deploy already provides.
 - A run with a real model: the agent loop is only tested with a scripted fake model so far.
 - Research runs per field (the schema allows it).

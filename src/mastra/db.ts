@@ -362,3 +362,23 @@ export async function getClarificationDetail(
   const logs = (await Promise.all(runs.map((r) => getResearchLog(r.id)))).filter(Boolean) as ResearchLog[];
   return { clarification, logs };
 }
+
+export type ResearchListItem = Research & {
+  story_title: string;
+  rounds: number;
+  events: number;
+  evidence: number;
+};
+
+/** All of a user's research runs, newest first, with their story's title and counts. For the dashboard. */
+export async function listResearch(userId: number): Promise<ResearchListItem[]> {
+  return all<ResearchListItem>(
+    `SELECT r.*, c.title AS story_title,
+       (SELECT COUNT(*) FROM research_events e WHERE e.research_id = r.id AND e.kind = 'tool_call' AND e.content = 'ask_user_agent') AS rounds,
+       (SELECT COUNT(*) FROM research_events e WHERE e.research_id = r.id) AS events,
+       (SELECT COUNT(*) FROM evidence v WHERE v.research_id = r.id) AS evidence
+     FROM research r JOIN clarifications c ON c.id = r.clarification_id
+     WHERE c.user_id = ? ORDER BY r.id DESC`,
+    [userId],
+  );
+}

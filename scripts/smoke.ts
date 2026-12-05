@@ -52,10 +52,13 @@ const base = url.origin;
 const noFollow = { redirect: 'manual' as const };
 const cookieFrom = (r: Response) => (r.headers.get('set-cookie') ?? '').split(';')[0];
 
-// 7. Signed out, /dashboard redirects to /login.
-let r = await fetch(`${base}/dashboard`, noFollow);
+// 7. Signed out, a dashboard page redirects to /login and back to that page afterwards.
+let r = await fetch(`${base}/research`, noFollow);
 assert.equal(r.status, 303);
-assert.match(r.headers.get('location') ?? '', /\/login$/);
+assert.equal(r.headers.get('location'), '/login?next=%2Fresearch');
+// The old /dashboard URL points at /stories.
+r = await fetch(`${base}/dashboard`, noFollow);
+assert.match(r.headers.get('location') ?? '', /\/stories$/);
 
 // 8. A bad username is rejected.
 r = await fetch(`${base}/login`, { method: 'POST', body: new URLSearchParams({ username: 'a b' }), ...noFollow });
@@ -66,8 +69,10 @@ r = await fetch(`${base}/login`, { method: 'POST', body: new URLSearchParams({ u
 assert.equal(r.status, 303);
 const cookie = cookieFrom(r);
 assert.match(cookie, /^writing_session=/);
-const html = await (await fetch(`${base}/dashboard`, { headers: { cookie } })).text();
-assert.match(html, new RegExp(`Signed in as <(b|strong)>alice-${suffix}</(b|strong)>`));
+const html = await (await fetch(`${base}/stories`, { headers: { cookie } })).text();
+assert.match(html, new RegExp(`class="who">alice-${suffix}<`));
+assert.match(html, /action="\/logout"/);
+assert.match(html, /href="\/research"/);
 console.log('dashboard login -> same account as MCP user');
 
 // 10. The sign-in link from whoami works in one click.
@@ -77,15 +82,16 @@ assert.match(cookieFrom(r), /^writing_session=/);
 
 // 11. Redirects never leave the site.
 r = await fetch(`${base}/login`, { method: 'POST', body: new URLSearchParams({ username: `alice-${suffix}`, next: 'https://evil.example' }), ...noFollow });
-assert.match(r.headers.get('location') ?? '', /\/dashboard$/);
+assert.match(r.headers.get('location') ?? '', /^\/stories$/);
 
 // 12. A forged cookie is refused.
-r = await fetch(`${base}/dashboard`, { headers: { cookie: `writing_session=${a.user_id}.forged` }, ...noFollow });
+r = await fetch(`${base}/stories`, { headers: { cookie: `writing_session=${a.user_id}.forged` }, ...noFollow });
 assert.equal(r.status, 303);
 
 // 13. Logging out clears the session.
 r = await fetch(`${base}/logout`, { method: 'POST', headers: { cookie }, ...noFollow });
 assert.match(r.headers.get('set-cookie') ?? '', /writing_session=;/);
+assert.equal(r.headers.get('location'), '/login');
 console.log('redirects, forged cookie and logout checked');
 
 console.log('\nauth smoke test passed');

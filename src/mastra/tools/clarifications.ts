@@ -21,7 +21,7 @@ import { usernameArg } from './whoami';
 // agent returns status "complete" with the report.
 
 async function respond(username: string, research: Research, turn: TurnResult) {
-  const url = dashboardLink(username, `/dashboard/clarifications/${research.clarification_id}`);
+  const url = dashboardLink(username, `/stories/${research.clarification_id}`);
   const base = { clarification_id: research.clarification_id, research_id: research.id, dashboard_url: url };
   if (turn.status === 'needs_answers') {
     return {
@@ -109,7 +109,7 @@ export const getClarificationTool = createTool({
       status: c.status,
       ...Object.fromEntries(FIELDS.map((f) => [f, c[f]])),
       report: c.report,
-      dashboard_url: dashboardLink(user.username, `/dashboard/clarifications/${c.id}`),
+      dashboard_url: dashboardLink(user.username, `/stories/${c.id}`),
     };
   },
 });
@@ -129,7 +129,7 @@ export const listClarificationsTool = createTool({
         title: c.title,
         status: c.status,
         updated_at: c.updated_at,
-        url: dashboardLink(user.username, `/dashboard/clarifications/${c.id}`),
+        url: dashboardLink(user.username, `/stories/${c.id}`),
       })),
     };
   },

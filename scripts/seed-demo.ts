@@ -153,4 +153,4 @@ await addEvidence(r.id, [msg('user', 70, 'Also: nurse managers have to approve o
 await setResearchStatus(r.id, 'done');
 
 console.log(`Seeded clarification ${c.id} for user "demo".`);
-console.log(`http://127.0.0.1:${port}/login?username=demo&next=/dashboard/clarifications/${c.id}`);
+console.log(`http://127.0.0.1:${port}/login?username=demo&next=/stories/${c.id}`);
