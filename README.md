@@ -69,7 +69,7 @@ scripts/smoke.ts    end-to-end test with an MCP client
 
 ## Production
 
-Production runs on one EC2 host behind Caddy (HTTPS at an sslip.io name), deployed by the manual **Release** workflow. See [infra/README.md](infra/README.md). Public endpoint: `https://mcp.<dashed-ip>.sslip.io/mcp`.
+Production runs on the shared pdev apps host behind Caddy, at `https://mcp.writing.52-8-99-85.sslip.io/mcp` (the older `https://mcp.52-8-99-85.sslip.io/mcp` still works). The manual **Release** workflow deploys it. `pdev-app.json` tells the host how to build, run and publish the server. See [infra/README.md](infra/README.md).
 
 ## Not done yet
 

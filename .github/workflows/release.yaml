@@ -1,8 +1,9 @@
 # Manual release: Actions > Release > Run workflow (branch: main).
 #
 #   1. terraform  applies infra/ if the plan has changes (skips otherwise)
-#   2. deploy     runs `deploy-writing <sha>` on the host over SSM, then checks
-#                 /health and an MCP tools/list through the public URL
+#   2. deploy     sends the SSM document pdev-deploy-writing (which runs only
+#                 `deploy-app writing <sha>`) to the shared pdev apps host, then
+#                 checks /health and an MCP tools/list through the public URL
 #
 # Repository variables (set once, see infra/README.md):
 #   WRITING_TF_APPLY_ROLE_ARN  terraform output github_apply_role_arn
@@ -103,21 +104,21 @@ jobs:
                   if ! [[ "$REF" =~ ^[A-Za-z0-9._/-]{1,100}$ ]] || [[ "$REF" == -* ]]; then
                     echo "::error::invalid ref: $REF"; exit 1
                   fi
-                  host=$(aws ssm get-parameter --name /pdev/projects/writing/host --query Parameter.Value --output text)
+                  instance_id=$(aws ssm get-parameter --name /pdev/platform/apps_host_instance_id --query Parameter.Value --output text)
+                  health=$(aws ssm get-parameter --name /pdev/projects/writing/servers --query Parameter.Value --output text | jq -r '.[0].health')
                   echo "ref=$REF" >> "$GITHUB_OUTPUT"
-                  echo "instance_id=$(jq -r .instance_id <<<"$host")" >> "$GITHUB_OUTPUT"
-                  echo "base_url=https://$(jq -r .hostname <<<"$host")" >> "$GITHUB_OUTPUT"
+                  echo "instance_id=$instance_id" >> "$GITHUB_OUTPUT"
+                  echo "base_url=${health%/health}" >> "$GITHUB_OUTPUT"
 
-            - name: Run deploy-writing over SSM
+            - name: Deploy over SSM (pdev-deploy-writing)
               env:
                   REF: ${{ steps.target.outputs.ref }}
                   INSTANCE_ID: ${{ steps.target.outputs.instance_id }}
               run: |
-                  params=$(jq -nc --arg cmd "/usr/local/bin/deploy-writing $REF" \
-                    '{commands: [$cmd], executionTimeout: ["1500"]}')
+                  params=$(jq -nc --arg ref "$REF" '{ref: [$ref]}')
                   command_id=$(aws ssm send-command \
                     --instance-ids "$INSTANCE_ID" \
-                    --document-name AWS-RunShellScript \
+                    --document-name pdev-deploy-writing \
                     --comment "release ${GITHUB_RUN_ID}" \
                     --parameters "$params" \
                     --query Command.CommandId --output text)
