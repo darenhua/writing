@@ -21,3 +21,9 @@ variable "mcp_allowed_origins" {
   type        = list(string)
   default     = ["https://claude.ai", "https://claude.com"]
 }
+
+variable "github_subject_prefixes" {
+  description = "OIDC sub prefixes of the repository. The repo uses GitHub's immutable subject format (owner@id/repo@id); the name form is kept in case that is turned off."
+  type        = list(string)
+  default     = ["repo:darenhua@59425042/writing@1485039781", "repo:darenhua/writing"]
+}

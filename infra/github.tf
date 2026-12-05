@@ -23,10 +23,9 @@ data "aws_iam_policy_document" "github_plan_assume" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values = [
-        "repo:${var.github_repository}:pull_request",
-        "repo:${var.github_repository}:ref:refs/heads/main",
-      ]
+      values = flatten([
+        for prefix in var.github_subject_prefixes : ["${prefix}:pull_request", "${prefix}:ref:refs/heads/main"]
+      ])
     }
   }
 }
@@ -46,7 +45,7 @@ data "aws_iam_policy_document" "github_apply_assume" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:ref:refs/heads/main"]
+      values   = [for prefix in var.github_subject_prefixes : "${prefix}:ref:refs/heads/main"]
     }
   }
 }
