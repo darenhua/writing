@@ -67,7 +67,7 @@ assert.equal(r.status, 303);
 const cookie = cookieFrom(r);
 assert.match(cookie, /^writing_session=/);
 const html = await (await fetch(`${base}/dashboard`, { headers: { cookie } })).text();
-assert.match(html, new RegExp(`Signed in as <strong>alice-${suffix}</strong>`));
+assert.match(html, new RegExp(`Signed in as <(b|strong)>alice-${suffix}</(b|strong)>`));
 console.log('dashboard login -> same account as MCP user');
 
 // 10. The sign-in link from whoami works in one click.

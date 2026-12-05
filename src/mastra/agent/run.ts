@@ -101,7 +101,7 @@ export async function runTurn(userId: number, research: Research): Promise<TurnR
   requestContext.set(CTX.researchId, research.id);
 
   try {
-    // Streamed (not generate) so the model layer sees the first chunk and can hedge a request
+    // Streamed (not generate) so the first-output timeout (model.ts) can catch a request
     // that Vertex has queued (see model.ts) after seconds instead of after the whole response.
     const output: any = await clarifier.stream(renderPrompt(c, log), {
       requestContext,

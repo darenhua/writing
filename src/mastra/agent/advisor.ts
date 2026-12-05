@@ -1,6 +1,6 @@
 import { Agent } from '@mastra/core/agent';
 import { FIELDS, type Clarification, type ResearchLog } from '../db';
-import { MASTER_MODEL, geminiProviderOptions, resolveModel } from './model';
+import { MASTER_MODEL, geminiProviderOptions, modelList } from './model';
 
 // The advisor is pure thinking. The fast loop agent (clarifier.ts) does the info-gathering
 // and bookkeeping: it talks with the user's Claude over MCP and saves everything through its
@@ -10,8 +10,8 @@ import { MASTER_MODEL, geminiProviderOptions, resolveModel } from './model';
 // synthesis, and the loop agent decides what to save from it.
 
 export const ADVISOR_MODEL = process.env.ADVISOR_MODEL || 'vertex/gemini-4-neon';
-/** Per-request limit for the advisor model before falling back to the loop model. */
-const ADVISOR_TIMEOUT_MS = Number(process.env.ADVISOR_TIMEOUT_MS) || 90_000;
+/** Per-request limit for the advisor model to start answering (its thinking comes first). */
+const ADVISOR_TIMEOUT_MS = Number(process.env.ADVISOR_TIMEOUT_MS) || 120_000;
 /** Advisor calls allowed per research run. */
 export const MAX_ADVISOR_CALLS = 2;
 
@@ -45,8 +45,19 @@ You get the whole research log. You don't call tools or save anything; the resea
 Rules: use the user's own distinctions and vocabulary. Nothing the evidence doesn't support; say plainly what's uncertain instead of guessing. More recent decisions win over earlier ideas; exploration is not a decision. No startup language.
 `;
 
-const advisorFor = (model: unknown) =>
-  new Agent({ id: 'advisor', name: 'Advisor', instructions: INSTRUCTIONS, model: model as any });
+// A Mastra model list: ADVISOR_MODEL (one retry with backoff, e.g. after a 429), then the loop
+// model, so a slow or exhausted advisor can't hang the turn.
+const advisor = new Agent({
+  id: 'advisor',
+  name: 'Advisor',
+  instructions: INSTRUCTIONS,
+  model: () =>
+    (modelOverride ??
+      [
+        ...modelList(ADVISOR_MODEL, undefined, { retries: 1, fallbackRetries: 0, firstOutputTimeoutMs: ADVISOR_TIMEOUT_MS }),
+        ...modelList(MASTER_MODEL, undefined, { retries: 2, fallbackRetries: 0, firstOutputTimeoutMs: 60_000 }).map((e) => ({ ...e, id: 'fallback' })),
+      ]) as any,
+});
 
 /** Renders the research log and current fields as text (shared by the loop prompt and the advisor). */
 export function renderResearchLog(c: Clarification, log: ResearchLog): string {
@@ -77,8 +88,9 @@ ${fields}`;
 export type Advice = { advice: string; reasoning: string; model: string; ms: number; note?: string };
 
 /**
- * One advisor call on the research log. A slow or failing advisor can't hang the turn: it gets
- * ADVISOR_TIMEOUT_MS, one quick retry on an error (e.g. 429), then the loop model answers instead.
+ * One advisor call on the research log. A slow or failing advisor can't hang the turn: each
+ * request gets ADVISOR_TIMEOUT_MS to start answering, one retry with backoff, then the loop
+ * model answers instead (see the model list above).
  */
 export async function consultAdvisor(c: Clarification, log: ResearchLog, focus?: string): Promise<Advice> {
   const prompt = `Clarification: "${c.title}"
@@ -87,28 +99,18 @@ ${renderResearchLog(c, log)}
 ${focus ? `\nThe research agent asks you to focus on: ${focus}\n` : ''}
 Organize the user's thinking into the shape you were given.`;
   const t0 = Date.now();
-  const attempt = async (spec: string, model: unknown, timeoutMs: number) => {
-    const r: any = await advisorFor(model).generate(prompt, {
-      maxSteps: 1,
-      abortSignal: AbortSignal.timeout(timeoutMs),
-      providerOptions: geminiProviderOptions(),
-    } as any);
-    if (!r.text?.trim()) throw new Error(`${spec} returned no text (finish: ${r.finishReason}).`);
-    return { advice: r.text.trim(), reasoning: (r.reasoningText ?? '').trim(), model: spec, ms: Date.now() - t0 };
+  // Streamed so each request's first-output timeout sees the advisor start answering.
+  const output: any = await advisor.stream(prompt, { maxSteps: 1, providerOptions: geminiProviderOptions() } as any);
+  const full: any = await output.getFullOutput();
+  const text = (full.text ?? '').trim();
+  if (!text) throw new Error(`The advisor failed: ${full.error?.message ?? output.error?.message ?? full.finishReason ?? 'no text'}`);
+  const answeredBy = full.response?.modelId ?? full.steps?.at(-1)?.response?.modelId ?? 'unknown';
+  const fellBack = ADVISOR_MODEL.startsWith('vertex/') && !ADVISOR_MODEL.endsWith(`/${answeredBy}`) && answeredBy !== 'unknown';
+  return {
+    advice: text,
+    reasoning: (full.reasoningText ?? '').trim(),
+    model: answeredBy,
+    ms: Date.now() - t0,
+    note: fellBack ? `${ADVISOR_MODEL} didn't answer in time; ${answeredBy} advised instead.` : undefined,
   };
-  const primary = () => modelOverride ?? resolveModel(ADVISOR_MODEL, { hedge: false });
-  const errors: string[] = [];
-  for (let i = 0; i < 2; i++) {
-    const left = ADVISOR_TIMEOUT_MS - (Date.now() - t0);
-    if (left < 1000) break;
-    try {
-      return await attempt(ADVISOR_MODEL, primary(), left);
-    } catch (err) {
-      errors.push(err instanceof Error ? `${err.name}: ${err.message}` : String(err));
-      if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) break; // no time left to retry
-    }
-  }
-  // The advisor didn't answer in time: think with the loop model instead, and say so.
-  const r = await attempt(MASTER_MODEL, modelOverride ?? resolveModel(MASTER_MODEL, { hedge: false }), 60_000);
-  return { ...r, note: `${ADVISOR_MODEL} didn't answer (${errors.join('; ').slice(0, 200)}); ${MASTER_MODEL} advised instead.` };
 }
