@@ -13,6 +13,13 @@ import type { BatchRoundsData } from './batch-rounds';
 import './batch-diff';
 import './batch-rounds';
 
+/** decideGate (src/evals/gate.ts) prefixes each reason with "ok   " or "FAIL ". */
+const reason = (r: string) => {
+  const m = /^(ok|FAIL)\s+/.exec(r);
+  const failed = m ? m[1] === 'FAIL' : /\bfail/i.test(r);
+  return `<li class="${failed ? 'fail' : ''}">${esc(m ? r.slice(m[0].length) : r)}</li>`;
+};
+
 class BatchView extends WrElement<BatchDetail> {
   protected css() {
     return `
@@ -113,7 +120,7 @@ class BatchView extends WrElement<BatchDetail> {
 
     const gate = b.gate
       ? `<div class="gate"><div class="verdict ${b.gate.merge ? 'merge' : 'reject'}">${b.gate.merge ? 'Gate passed' : 'Gate failed'}: candidate ${pct(b.gate.candidate.pass_rate)} vs baseline ${pct(b.gate.baseline.pass_rate)}</div>
-          <ul>${b.gate.reasons.map((r) => `<li class="${/\bdrops \d|\s<\s|\bfail/i.test(r) ? 'fail' : ''}">${esc(r)}</li>`).join('')}</ul></div>`
+          <ul>${b.gate.reasons.map(reason).join('')}</ul></div>`
       : `<p class="muted">${open ? 'Waiting for the eval rounds.' : 'No gate decision recorded.'}</p>`;
 
     const outcome =

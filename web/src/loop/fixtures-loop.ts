@@ -196,9 +196,15 @@ const DAREN: World = {
   userTerms: [],
   principles: [
     { ...BASE.brevity, question: { type: 'choice', instructions: 'Which candidate says it in the fewest words without losing meaning?' }, threshold: 0.7, weight: 3, overrides: true,
-      examples: [{ before: 'We built a tool that is able to help people to find out about their sleep patterns.', after: 'It shows people their sleep patterns.', edit_id: 31 }] },
+      examples: [
+        { before: 'Driftwell offers comprehensive sleep analysis and personalized coaching features.', after: 'Driftwell tracks your sleep and tells you one thing to fix.', note: 'swap #12, batch 3' },
+        { before: 'We built a tool that is able to help people to find out about their sleep patterns.', after: 'It shows people their sleep patterns.', edit_id: 31 },
+      ] },
     { ...BASE.plain_words, threshold: 0.7, weight: 2, overrides: true,
-      examples: [{ before: 'Users can utilize the app to monitor sleep.', after: 'People use the app to track sleep.', edit_id: 22 }] },
+      examples: [
+        { before: 'Users can utilize the app to monitor sleep.', after: 'People use the app to track sleep.', edit_id: 22 },
+        { before: 'Driftwell leverages passive sensing to deliver actionable insights.', after: 'Driftwell uses your phone to tell you what to change.', edit_id: 32 },
+      ] },
     { ...BASE.on_point, weight: 1.5, overrides: true },
     BASE.no_unsupported_claims,
   ],
@@ -269,18 +275,20 @@ const DAREN: World = {
         [['The user’s primary objective is to achieve consistently restorative sleep while minimizing disruption to their established daily routine.', 0.88, 'formal'],
          ['They want to wake up rested without overhauling their routine.', 0.9, 'plain'],
          ['Better sleep, easily.', 0.4, 'slogan']],
-        [['They want to wake up rested without changing much.', 0.86],
-         ['They want to wake rested without a new routine.', 0.92]],
+        [['They want to wake up rested and keep their routine.', 0.88],
+         ['They want to wake up rested without a whole new routine.', 0.9]],
+        [['They want to wake up rested and keep their usual routine.', 0.9],
+         ['Rested mornings, same routine.', 0.3]],
       ] },
     ] },
     { id: 392, field: 'subproblems', version: 3, at: ts(29, 14, 21), slots: [
       { question: 'What gets in the way?', point: 'Phone-only tracking is noisy when a partner or pet shares the bed.', iters: [
         [['Accuracy may be compromised in multi-occupant sleeping environments where movement from partners or pets introduces signal noise.', 0.86, 'technical'],
          ['Phone tracking gets noisy when a partner or pet shares the bed.', 0.9, 'plain']],
-        [['A partner or pet in the bed confuses phone tracking.', 0.88],
-         ['Tracking is noisy when someone else shares the bed.', 0.82]],
-        [['A partner or pet in bed confuses phone tracking.', 0.92],
-         ['Shared beds add noise.', 0.4]],
+        [['A partner or pet in the bed confuses the phone tracking.', 0.88],
+         ['Tracking gets noisy when someone else shares the bed with you.', 0.82]],
+        [['A partner or pet in the bed confuses the tracking.', 0.9],
+         ['Shared beds add noise.', 0.35]],
       ] },
     ] },
   ],
@@ -347,8 +355,12 @@ const ALEX: World = {
   brevityCenter: 22,
   userTerms: ['night-shift nurse', 'rota', 'sleep debt', 'wake-up', 'run of nights'],
   principles: [
-    pr('concrete_numbers', 'preference', 'Put a number on it when the evidence has one.', 'Which candidate gives the most specific figure the evidence supports?', 0.7, 3),
-    pr('mirror_terms', 'preference', 'Use the user’s own words: night-shift nurses, rota, sleep debt, wake-ups.', 'Which candidate uses the words the user used?', 0.45, 2),
+    { ...pr('concrete_numbers', 'preference', 'Put a number on it when the evidence has one.', 'Which candidate gives the most specific figure the evidence supports?', 0.7, 3),
+      examples: [
+        { before: 'It helps nurses sleep more after night shifts.', after: 'It gets nurses 90 more minutes of sleep after a night shift.', edit_id: 63 },
+        { before: 'Daytime sleep is interrupted frequently.', after: 'Daytime sleep after nights has 3 or 4 wake-ups.', edit_id: 64 },
+      ] },
+    pr('mirror_terms', 'preference', 'Use the user’s own words: night-shift nurses, rota, sleep debt, wake-ups.', 'Which candidate uses the words the user used?', 0.5, 2),
     BASE.on_point,
     BASE.brevity,
     BASE.no_unsupported_claims,
@@ -377,7 +389,7 @@ const ALEX: World = {
          ['It counts your wake-ups each night using the phone on your nightstand.', 0.9, 'plain'],
          ['It notices when your sleep is disturbed.', 0.6, 'soft']],
         [['It counts wake-ups each night, like the 4 a night the nurses told us about, from the phone alone.', 0.86],
-         ['It counts every wake-up from the phone’s sensors, about 3 to 5 on a day after nights.', 0.9]],
+         ['It counts every wake-up from the phone’s sensors, about 3 to 5 in a day sleep after a run of nights.', 0.9]],
       ] },
     ] },
     { id: 502, field: 'problem', version: 4, at: ts(34, 9, 13), slots: [
@@ -385,12 +397,9 @@ const ALEX: World = {
         [['Shift workers often suffer from poor sleep because conventional sleep hygiene guidance is designed for people with regular schedules.', 0.84, 'general'],
          ['Sleep apps assume a 9-to-5, so night-shift nurses get advice they can’t follow.', 0.88, 'the user'],
          ['Healthcare workers face a sleep crisis.', 0.42, 'headline']],
-        [['Night-shift nurses build up sleep debt because sleep apps assume a 9-to-5.', 0.9],
-         ['On a rota of 3 night shifts a week, nurses build 10 hours of sleep debt that 9-to-5 advice ignores.', 0.9],
+        [['Night-shift nurses build up sleep debt because sleep apps assume a 9-to-5.', 0.55],
+         ['Night-shift nurses on 3 nights a week build about 10 hours of sleep debt, and 9-to-5 sleep apps don’t help.', 0.94],
          ['Sleep apps tell night-shift nurses to sleep at 11 p.m., which their rota rules out.', 0.86]],
-        [['Night-shift nurses on 3 nights a week build about 10 hours of sleep debt, and 9-to-5 sleep apps don’t help.', 0.94],
-         ['Nurses on 3 night shifts a week carry 10 hours of sleep debt; apps built for a 9-to-5 ignore it.', 0.9],
-         ['Night-shift nurses lose 10 hours of sleep a week.', 0.78]],
       ] },
       { question: 'What problem does it solve?', point: 'Nurses don’t know how much rest they need before a run of nights.', iters: [
         [['Nurses are uncertain about optimal pre-shift rest duration.', 0.82, 'formal'],
@@ -420,7 +429,7 @@ const ALEX: World = {
         [['To maintain adequate rest during periods of night work.', 0.8, 'formal'],
          ['They want to stop sleep debt piling up across a run of nights.', 0.9, 'their words'],
          ['To feel less tired.', 0.5, 'feeling']],
-        [['They want to keep sleep debt under 5 hours across a run of 3 nights.', 0.93],
+        [['They want sleep debt to stop piling up over a run of nights on the rota.', 0.9],
          ['They want sleep debt to stop piling up over a run of nights.', 0.88]],
       ] },
     ] },
@@ -431,7 +440,7 @@ const ALEX: World = {
         [['After a night shift, daytime noise cuts sleep to about 4 hours.', 0.88],
          ['Daytime sleep after nights gets broken by wake-ups from noise and light.', 0.88]],
         [['After a night shift, noise and light cause 3 or 4 wake-ups and cut sleep to about 4 hours.', 0.93],
-         ['Daytime sleep after nights averages 4 hours with 3 wake-ups.', 0.88]],
+         ['Daytime sleep after a run of nights averages 4 hours with 3 wake-ups.', 0.88]],
       ] },
     ] },
   ],
@@ -465,7 +474,7 @@ const ALEX: World = {
         { key: 'mirror_terms', preferred: 'Their rota leaves them with sleep debt by the third night.', rejected: 'Their schedule makes sleep hard.', context: 'problem: when it bites' },
       ],
       rounds: [{ by: { concrete_numbers: [3, 5, 3], mirror_terms: [2, 2, 0], on_point: [4, 5, 4], brevity: [4, 6, 4] } }],
-      diff: '+principles.mirror_terms: "Use the user’s own words: night-shift nurses, rota, sleep debt, wake-ups." (choice, threshold 0.45, weight 2)',
+      diff: '+principles.mirror_terms: "Use the user’s own words: night-shift nurses, rota, sleep debt, wake-ups." (choice, threshold 0.50, weight 2)',
       rationale: 'The user rewrites our category nouns into theirs every time.' },
     { id: 14, status: 'abandoned', base: 3, merged: null, requested: ts(31, 10, 0), finished: ts(31, 10, 51),
       summary: 'One edit shortened a sentence. The candidate raised brevity’s weight, and concrete numbers dropped 14 points in both rounds. Abandoned; the signal returns to pending.',
@@ -569,18 +578,18 @@ function gateFor(b: BatchSpec): BatchDetail['gate'] {
   if (!last || (b.status !== 'merged' && b.status !== 'abandoned')) return null;
   const candidate = report(last.by, 'candidate');
   const baseline = report(last.by, 'baseline');
+  // Same wording and "ok   " / "FAIL " prefixes as decideGate in src/evals/gate.ts.
   const reasons: string[] = [];
+  reasons.push(`${candidate.pass_rate >= baseline.pass_rate ? 'ok  ' : 'FAIL'} pass rate ${pct(candidate.pass_rate)} vs baseline ${pct(baseline.pass_rate)}`);
+  const drops = Object.entries(last.by)
+    .filter(([, [c, t, base]]) => ((base - c) / t) * 100 > GATE.maxPrincipleDropPts)
+    .map(([key, [c, t, base]]) => `${key} ${pct(base / t)} → ${pct(c / t)}`);
   reasons.push(
-    candidate.pass_rate >= baseline.pass_rate
-      ? `Pass rate ${pct(candidate.pass_rate)} ≥ baseline ${pct(baseline.pass_rate)}`
-      : `Pass rate ${pct(candidate.pass_rate)} < baseline ${pct(baseline.pass_rate)}`,
+    drops.length
+      ? `FAIL principles dropped more than ${GATE.maxPrincipleDropPts} pts: ${drops.join(', ')}`
+      : `ok   no principle dropped more than ${GATE.maxPrincipleDropPts} pts`,
   );
-  for (const [key, [c, t, base]] of Object.entries(last.by)) {
-    const drop = Math.round(((base - c) / t) * 100);
-    if (drop > GATE.maxPrincipleDropPts) reasons.push(`${key} drops ${drop} pts (max ${GATE.maxPrincipleDropPts})`);
-  }
-  if (reasons.length === 1) reasons.push(`No principle drops more than ${GATE.maxPrincipleDropPts} pts`);
-  reasons.push(b.newEvals.length ? `New evals: ${b.newEvals.length} of ${b.newEvals.length} pass` : 'No new evals');
+  reasons.push(`ok   ${b.newEvals.length} new eval(s) pass on the candidate`);
   return { merge: b.status === 'merged', reasons, candidate, baseline };
 }
 
@@ -707,11 +716,12 @@ function buildLoop(w: World): LoopView {
   const open = w.batches.find((b) => b.status === 'running' || b.status === 'queued');
   const latest = w.batches.at(-1)!;
   const suite = buildEvals(w);
-  const flagged = gens.reduce((n, g) => n + g.slots.filter((s) => s.flagged).length, 0);
-  const meanScore = round2(gens.flatMap((g) => g.slots.map((s) => s.final_score)).reduce((a, b) => a + b, 0) / gens.reduce((n, g) => n + g.slots.length, 0));
+  const activeSlots = gens.filter((g) => g.playbook_version === active.version).flatMap((g) => g.slots);
+  const meanScore = round2(activeSlots.reduce((a, s) => a + s.final_score, 0) / Math.max(1, activeSlots.length));
+  const flagged = activeSlots.filter((s) => s.flagged).length;
   const head: Record<LoopStageKey, Omit<LoopStageSummary, 'key' | 'label'>> = {
     policy: { count: w.versions.length, headline: `v${active.version} active`, status: 'active' },
-    rollout: { count: gens.length, headline: `mean score ${meanScore}${flagged ? `, ${flagged} flagged` : ''}`, status: flagged ? 'attention' : 'active' },
+    rollout: { count: gens.length, headline: `v${active.version} mean score ${meanScore}${flagged ? `, ${flagged} flagged` : ''}`, status: flagged ? 'attention' : 'active' },
     reward: { count: judgementCount, headline: `${pct(judgedPass)} of judgements pass`, status: 'idle' },
     feedback: { count: unreflected, headline: unreflected ? `${unreflected} unreflected` : 'all reflected', status: unreflected && !open ? 'attention' : 'idle' },
     update: { count: w.batches.length, headline: open ? `batch ${open.id} ${open.status}` : `batch ${latest.id} ${latest.status}${latest.merged ? ` → v${latest.merged}` : ''}`, status: open ? 'active' : 'idle' },
@@ -721,7 +731,12 @@ function buildLoop(w: World): LoopView {
     user: w.name,
     stages: LOOP_STAGES.map((s) => ({ key: s.key, label: s.label, ...head[s.key] })),
     pass_rate_by_version: w.versions.map((v) => ({ version: v.version, pass_rate: v.pass, evals: v.evals })),
-    score_by_version: w.versions.map((v) => ({ version: v.version, mean_score: v.score, sentences: v.sentences })),
+    score_by_version: w.versions.map((v) => {
+      const slots = gens.filter((g) => g.playbook_version === v.version).flatMap((g) => g.slots);
+      return slots.length
+        ? { version: v.version, mean_score: round2(slots.reduce((a, s) => a + s.final_score, 0) / slots.length), sentences: slots.length }
+        : { version: v.version, mean_score: v.score, sentences: v.sentences };
+    }),
     latest_batch: buildBatch(w, latest),
   };
 }
