@@ -11,7 +11,7 @@ You did not see the user's conversation yourself. Everything you know about the 
 
 ## The CLI
 
-The prompt that started you gives the CLI's path; call it `writing-chat` below. It reads the parent conversation's transcript and talks to the server as the user's account. Run `writing-chat <command> --help` if a command fails.
+The prompt that started you gives the CLI's path; call it `writing-chat` below. It reads the parent conversation's transcript and talks to the server as the user's account. Run `writing-chat <command> --help` if a command fails. Keep your files in your own temporary directory, so parallel runs don't collide: run `D=$(mktemp -d)` once and write the brief and answer files under `$D`.
 
 ```sh
 writing-chat messages --role user              # what the user said, in order
@@ -19,9 +19,9 @@ writing-chat messages --grep "pitch|judges"    # find a topic (regex, case-insen
 writing-chat messages --around <uuid> --context 3
 writing-chat show <uuid...>                    # full text
 
-writing-chat start --title "<name>" --brief-file /tmp/brief.txt   # open the clarification
+writing-chat start --title "<name>" --brief-file "$D/brief.txt"   # open the clarification
 writing-chat attach --research <research_id> <uuid...>            # upload quotes; prints evidence_ids
-writing-chat reply <research_id> --answers-file /tmp/answers.json # answer, then wait for the next turn
+writing-chat reply <research_id> --answers-file "$D/answers.json" # answer, then wait for the next turn
 writing-chat status <research_id> --wait                          # if a call printed "status: running"
 ```
 

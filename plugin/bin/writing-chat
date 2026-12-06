@@ -31,7 +31,7 @@ Global options:
   -h, --help          Help (also: writing-chat <command> --help).
 
 Uuids: pass the 8-char short id shown by 'messages', a full uuid, or any unique prefix.
-Typical flow: messages --grep 'auth' --grep 'login'  ->  show <id>  ->  attach --url ... --token ... <id> <id>`,
+Typical flow: start --title T --brief-file F  ->  messages --grep 'who|users'  ->  show <id>  ->\n  attach --research <research_id> <id> <id>  ->  reply <research_id> --answers-file F`,
   sessions: `writing-chat sessions [--json]
 List sessions in the project dir, newest first: id, last modified, message count, first user prompt.`,
   messages: `writing-chat messages [options]

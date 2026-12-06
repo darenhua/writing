@@ -131,6 +131,7 @@ export function storyPage(user: User, c: Clarification, logs: ResearchLog[]): st
 
 function inline(s: string): string {
   return esc(s)
+    .replace(/&lt;br\s*\/?&gt;/gi, '<br>') // line breaks inside table cells
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^*\w])\*([^*\s][^*]*)\*(?!\w)/g, '$1<em>$2</em>');
