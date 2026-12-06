@@ -36,7 +36,7 @@ createServer((req, res) => {
     if (!existsSync(appJs)) return res.writeHead(503).end('web/dist/app.js is missing: run npm run build:web');
     res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-cache' });
     createReadStream(appJs).pipe(res);
-  } else if (req.method === 'GET' && (path === '/' || path === '/login' || path === '/dashboard' || path.startsWith('/dashboard/'))) {
+  } else if (req.method === 'GET' && (path === '/' || path === '/login' || /^\/(dashboard|stories|research)(\/|$)/.test(path))) {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' }).end(cached ?? page());
   } else {
     res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found');

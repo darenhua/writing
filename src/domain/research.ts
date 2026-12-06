@@ -173,3 +173,23 @@ export async function getClarificationDetail(
   const logs = (await Promise.all(runs.map((r) => getResearchLog(r.id)))).filter((l): l is ResearchLog => !!l);
   return { clarification, logs };
 }
+
+export type ResearchListItem = Research & { story_title: string; rounds: number; events: number; evidence: number };
+
+/** All of a user's research runs, newest first, with their story's title and counts. For the dashboard. */
+export async function listResearch(userId: number): Promise<ResearchListItem[]> {
+  const db = await ready();
+  const rows = await db
+    .select({
+      r: research,
+      story_title: clarifications.title,
+      rounds: sql<number>`(SELECT count(*) FROM research_events e WHERE e.research_id = ${research.id} AND e.kind = 'tool_call' AND e.content = 'ask_user_agent')::int`,
+      events: sql<number>`(SELECT count(*) FROM research_events e WHERE e.research_id = ${research.id})::int`,
+      evidence: sql<number>`(SELECT count(*) FROM evidence v WHERE v.research_id = ${research.id})::int`,
+    })
+    .from(research)
+    .innerJoin(clarifications, eq(clarifications.id, research.clarification_id))
+    .where(eq(clarifications.user_id, userId))
+    .orderBy(sql`${research.id} DESC`);
+  return rows.map(({ r, ...counts }) => ({ ...r, ...counts }));
+}

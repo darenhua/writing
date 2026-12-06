@@ -8,6 +8,8 @@ import {
   EvidenceUpload,
   EvidenceUploaded,
   MeResponse,
+  ResearchDetail,
+  ResearchList,
   UsernameRequest,
 } from '../shared/api';
 import { FIELDS } from '../shared/vocabulary';
@@ -18,8 +20,12 @@ import {
   findResearchByToken,
   getClarificationDetail,
   getOrCreateUser,
+  findClarification,
+  findResearch,
+  getResearchLog,
   getUserById,
   listClarifications,
+  listResearch,
   type Clarification,
   type ResearchLog,
   type User,
@@ -72,6 +78,7 @@ const run = (log: ResearchLog) => ({
   id: log.research.id,
   field: log.research.field,
   status: log.research.status,
+  mode: log.research.mode,
   created_at: log.research.created_at,
   events: log.events.map((e) => ({ ...e, data: parseData(e.data) })),
   evidence: log.evidence,
@@ -144,6 +151,21 @@ export function v1Routes() {
       clarification: { ...summary(cl), fields: Object.fromEntries(FIELDS.map((f) => [f, cl[f]])) as any, report: cl.report },
       runs: found.logs.map(run),
     });
+  });
+
+  api.get('/research', async (c) => {
+    const runs = await listResearch(c.get('user').id);
+    return send(c, ResearchList, { runs });
+  });
+
+  api.get('/research/:id{[0-9]+}', async (c) => {
+    const userId = c.get('user').id;
+    // findResearch only returns runs on this user's own clarifications.
+    const found = await findResearch(userId, Number(c.req.param('id')));
+    const log = found ? await getResearchLog(found.id) : null;
+    const story = found ? await findClarification(userId, found.clarification_id) : null;
+    if (!log || !story) return fail(c, 404, 'No such research run');
+    return send(c, ResearchDetail, { story: summary(story), run: run(log) });
   });
 
   return api;

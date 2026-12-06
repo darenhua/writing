@@ -76,18 +76,39 @@ console.log('api login -> same account as MCP user');
 // 10. The sign-in link from whoami works in one click.
 r = await fetch(a.dashboard_url.replace(/^https?:\/\/[^/]+/, url.origin), noFollow);
 assert.equal(r.status, 303);
-assert.equal(r.headers.get('location'), '/dashboard');
+assert.equal(r.headers.get('location'), '/stories');
 assert.match(cookieFrom(r), /^writing_session=/);
 
 // 11. Redirects never leave the site.
 r = await fetch(`${api}/login?username=alice-${suffix}&next=${encodeURIComponent('https://evil.example')}`, noFollow);
-assert.equal(r.headers.get('location'), '/dashboard');
+assert.equal(r.headers.get('location'), '/stories');
+r = await fetch(`${api}/login?username=alice-${suffix}&next=${encodeURIComponent('/research/7?field=problem')}`, noFollow);
+assert.equal(r.headers.get('location'), '/stories', 'a query string is not a dashboard path');
+r = await fetch(`${api}/login?username=alice-${suffix}&next=${encodeURIComponent('/research/7')}`, noFollow);
+assert.equal(r.headers.get('location'), '/research/7');
 
-// 12. A forged cookie is refused.
+// 12. The Research page's API: a list, and 404 for a run that isn't yours.
+const runs: any = await (await fetch(`${api}/research`, { headers: { cookie } })).json();
+assert.ok(Array.isArray(runs.runs));
+r = await fetch(`${api}/research/999999`, { headers: { cookie } });
+assert.equal(r.status, 404);
+
+// 13. The CLI's API signs in by X-Username (the same account), never by cookie.
+r = await fetch(`${api}/cli/whoami`, { headers: { cookie } });
+assert.equal(r.status, 401);
+r = await fetch(`${api}/cli/whoami`, { headers: { 'X-Username': 'a b' } });
+assert.equal(r.status, 400);
+const cliMe: any = await (await fetch(`${api}/cli/whoami`, { headers: { 'X-Username': `alice-${suffix}` } })).json();
+assert.equal(cliMe.user_id, a.user_id);
+r = await fetch(`${api}/cli/research/999999`, { headers: { 'X-Username': `alice-${suffix}` } });
+assert.equal(r.status, 404);
+console.log('research API and CLI API checked');
+
+// 14. A forged cookie is refused.
 r = await fetch(`${api}/me`, { headers: { cookie: `writing_session=${a.user_id}.forged` } });
 assert.equal(r.status, 401);
 
-// 13. Logging out clears the session.
+// 15. Logging out clears the session.
 r = await post('/logout', {}, { cookie });
 assert.equal(r.status, 204);
 assert.match(r.headers.get('set-cookie') ?? '', /writing_session=;/);

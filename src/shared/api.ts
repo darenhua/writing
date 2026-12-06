@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CLARIFICATION_STATUSES, EVENT_ACTORS, EVENT_KINDS, FIELDS, RESEARCH_STATUSES } from './vocabulary';
+import { CLARIFICATION_STATUSES, EVENT_ACTORS, EVENT_KINDS, FIELDS, RESEARCH_MODES, RESEARCH_STATUSES } from './vocabulary';
 
 // The REST API's wire contract (/api/v1). The backend validates requests and
 // responses against these schemas; the frontend imports the types. Rows never
@@ -51,6 +51,7 @@ export const ResearchRun = z.object({
   id: z.number(),
   field: field.nullable(),
   status: z.enum(RESEARCH_STATUSES),
+  mode: z.enum(RESEARCH_MODES),
   created_at: timestamp,
   events: z.array(ResearchEvent),
   evidence: z.array(Evidence),
@@ -63,6 +64,24 @@ export const ClarificationDetail = z.object({
   }),
   runs: z.array(ResearchRun),
 });
+
+/** One row of the Research page: a run, its story's title and counts. */
+export const ResearchSummary = z.object({
+  id: z.number(),
+  clarification_id: z.number(),
+  story_title: z.string(),
+  field: field.nullable(),
+  status: z.enum(RESEARCH_STATUSES),
+  mode: z.enum(RESEARCH_MODES),
+  rounds: z.number(),
+  events: z.number(),
+  evidence: z.number(),
+  created_at: timestamp,
+});
+export const ResearchList = z.object({ runs: z.array(ResearchSummary) });
+
+/** One run's trace, with the story it belongs to. */
+export const ResearchDetail = z.object({ story: ClarificationSummary, run: ResearchRun });
 
 export const EvidenceUpload = z.object({
   token: z.string().min(1),
@@ -94,6 +113,9 @@ export type ResearchEvent = z.infer<typeof ResearchEvent>;
 export type Evidence = z.infer<typeof Evidence>;
 export type ResearchRun = z.infer<typeof ResearchRun>;
 export type ClarificationDetail = z.infer<typeof ClarificationDetail>;
+export type ResearchSummary = z.infer<typeof ResearchSummary>;
+export type ResearchList = z.infer<typeof ResearchList>;
+export type ResearchDetail = z.infer<typeof ResearchDetail>;
 export type EvidenceUpload = z.infer<typeof EvidenceUpload>;
 export type EvidenceUploaded = z.infer<typeof EvidenceUploaded>;
 export type ApiError = z.infer<typeof ApiError>;
