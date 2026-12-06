@@ -31,12 +31,12 @@ export type { LoopSource } from './source';
 type El<T> = HTMLElement & { data: T | null };
 
 const STAGE_NOTES: Record<LoopStageKey, string> = {
-  policy: 'The playbook is the policy: the principles Jev scores every sentence against. Each merged batch makes a new version; rollback is one status flip.',
-  rollout: 'Each rollout writes one field. Every sentence slot hill-climbs for up to 3 attempts. Open one to watch the sentence improve.',
-  reward: 'Jev’s per-principle judgements are the reward. Shown here: the kept variant of each slot’s last attempt.',
-  feedback: 'Your diffs are the feedback: sentence-level edits and variant swaps. Unreflected signals wait for the next Reflect.',
-  update: 'The reflector turns a batch of signals into inferences, unit evals and a candidate playbook, then runs the suite for up to 5 rounds.',
-  gate: 'Unit evals gate every candidate. It merges only if the pass rate holds, no principle drops more than 5 points, and its new evals pass.',
+  policy: 'Your playbook: the principles Jev scores every sentence against. Each accepted change makes a new version, and you can roll back to any earlier one.',
+  rollout: 'Each draft writes one field. Every sentence gets up to 3 tries to score better. Open one to see the sentence improve.',
+  reward: 'How Jev scored each sentence against each principle. Shown here: the version kept after the last try.',
+  feedback: 'Your edits: sentences you rewrote and variants you picked. New edits wait for the next Reflect.',
+  update: 'Reflection reads a batch of your edits, works out why you made them, writes unit evals, and drafts a better playbook. It tests the draft up to 5 times.',
+  gate: 'Unit evals decide whether a new playbook is kept: the pass rate must not drop, no principle may drop more than 5 points, and its new evals must pass.',
 };
 
 const PAGE_CSS = `
@@ -84,8 +84,8 @@ export function mountEvalsPage(el: HTMLElement, source: LoopSource = loopFixture
   if (main) main.style.maxWidth = '1240px';
   el.innerHTML = `<div class="wr-evals">
     <wr-loop-toolbar></wr-loop-toolbar>
-    <p class="intro">Every report sentence is a rollout of your playbook. Jev scores it, your edits are the feedback,
-      the reflector proposes a better playbook, and your unit evals decide whether it ships. Click a stage.</p>
+    <p class="intro">The writer drafts each sentence from your playbook and Jev scores it. Your edits show what you prefer.
+      Reflection turns them into a better playbook, and your unit evals decide whether to keep it. Click a stage.</p>
     <div class="hero">
       <wr-loop-ring></wr-loop-ring>
       <div class="side">

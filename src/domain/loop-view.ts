@@ -49,7 +49,7 @@ export async function getLoopView(userId: number): Promise<LoopView> {
 
   const summary: Record<LoopStageKey, Omit<LoopStageSummary, 'key' | 'label'>> = {
     policy: { count: num(c.versions), headline: c.active_version == null ? 'no playbook yet' : `v${c.active_version} active`, status: open ? 'active' : 'idle' },
-    rollout: { count: num(c.generations), headline: `${num(c.generations)} rollouts`, status: num(c.recent_generations) > 0 ? 'active' : 'idle' },
+    rollout: { count: num(c.generations), headline: `${num(c.generations)} drafts`, status: num(c.recent_generations) > 0 ? 'active' : 'idle' },
     reward: {
       count: num(c.judgements),
       headline: c.mean_score == null ? `${num(c.judgements)} judgements` : `mean score ${Number(c.mean_score).toFixed(2)}`,

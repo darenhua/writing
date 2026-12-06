@@ -93,10 +93,8 @@ export const TOKENS = `
   ::selection { background: var(--_accent-soft); }
   .num, .tabular { font-variant-numeric: tabular-nums; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-  @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
-  }
-  :host([data-motion="off"]) *, :host([data-motion="off"]) *::before, :host([data-motion="off"]) *::after { animation: none !important; transition: none !important; }
+  /* The dashboard has no animation at all. */
+  :host, *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 `;
 
 export abstract class WrElement<T> extends HTMLElement {
@@ -165,10 +163,8 @@ export function define(tag: string, cls: CustomElementConstructor) {
 export const esc = (v: unknown) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-/** Skip animations: OS reduced motion, or `?motion=off` (deterministic screenshots). */
-export const reducedMotion = () =>
-  (typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches) ||
-  (typeof location !== 'undefined' && new URLSearchParams(location.search).get('motion') === 'off');
+/** The dashboard has no animation: components that sequence motion in JS always skip it. */
+export const reducedMotion = () => true;
 
 export const pct = (v: number) => `${Math.round(v * 100)}%`;
 export const fmt2 = (v: number) => v.toFixed(2);
