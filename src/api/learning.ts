@@ -14,6 +14,7 @@ import type {
   SentencesView,
   SignalsView,
   StageTable,
+  JobsView,
 } from '../shared/learning-api';
 import {
   BatchOpenError,
@@ -39,6 +40,10 @@ import {
   requestReflection,
   rollbackTo,
   type User,
+  JobStoryError,
+  getJobsView,
+  kickLocalRunner,
+  startJob,
 } from '../domain';
 import { ready } from '../domain/db/client';
 import { users } from '../domain/db/schema';
@@ -91,6 +96,7 @@ export function domainError(c: Context, err: unknown): Response {
   if (is(PlaybookNotFoundError, 'PlaybookNotFoundError') || is(undefined, 'NotFoundError')) return fail(c, 404, message || 'Not found');
   // After the NotFoundError check: BatchNotFoundError extends BatchStateError.
   if (is(BatchStateError, 'BatchStateError')) return fail(c, 409, message);
+  if (is(JobStoryError, 'JobStoryError')) return fail(c, 400, message);
   if (is(SignalInputError, 'SignalInputError') || is(BatchOwnershipError, 'BatchOwnershipError')) return fail(c, 400, message);
   console.error(`${c.req.method} ${c.req.path}:`, err);
   return c.json({ error: 'Internal error' }, 500);
@@ -193,7 +199,23 @@ export function learningRoutes() {
     return c.json((await getSignalsView(u.id)) satisfies SignalsView);
   });
 
-  api.post('/reflect', async (c) => c.json((await requestReflection(c.get('me').id)) satisfies ReflectQueued, 201));
+  api.post('/reflect', async (c) => {
+    const queued = await requestReflection(c.get('me').id);
+    kickLocalRunner();
+    return c.json(queued satisfies ReflectQueued, 201);
+  });
+
+  // ---- learning jobs: one per confirmed story with edits ----
+
+  api.get('/jobs', async (c) => {
+    const u = await subject(c);
+    if (u instanceof Response) return u;
+    return c.json((await getJobsView(u.id)) satisfies JobsView);
+  });
+
+  api.post('/jobs/:clarification_id{[0-9]+}/start', async (c) =>
+    c.json((await startJob(c.get('me').id, Number(c.req.param('clarification_id')))) satisfies ReflectQueued, 201),
+  );
 
   // ---- loop views ----
 
