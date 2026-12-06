@@ -139,8 +139,9 @@ try {
 
   // ---- variant swap: flips chosen, rewrites the field, records a mirror choice ----
   const [gen] = await db.execute<{ id: number }>(sql`
-    INSERT INTO generations (user_id, clarification_id, field, context_hash, playbook_version_id, writer_model, final_text)
-    VALUES (${user.id}, ${clar.id}, 'solution', 'h', ${base.version_id}, 'fake', 'Intro. It costs $5 a month.') RETURNING id`);
+    INSERT INTO generations (user_id, clarification_id, field, context_hash, playbook_version_id, writer_model, final_text, plan)
+    VALUES (${user.id}, ${clar.id}, 'solution', 'h', ${base.version_id}, 'fake', 'Intro. It costs $5 a month.',
+            ${JSON.stringify({ slots: [{ slot_index: 1, evidence: ['we charge a fiver'] }] })}::jsonb) RETURNING id`);
   const cands = await db.execute<{ id: number; chosen: boolean }>(sql`
     INSERT INTO candidates (generation_id, slot_index, attempt, text, chosen) VALUES
       (${gen.id}, 1, 1, 'It costs $5 a month.', true), (${gen.id}, 1, 2, 'It costs $& five dollars.', false) RETURNING id, chosen`);
@@ -152,6 +153,13 @@ try {
   const [{ chosen }] = await db.execute<{ chosen: boolean }>(sql`SELECT chosen FROM candidates WHERE id = ${picked}`);
   assert.equal(chosen, true);
   console.log('ok swap');
+
+  // An edit of a written sentence carries its slot's evidence quotes in context.
+  const ev2 = await recordFieldEdit(user.id, { clarification_id: clar.id, field: 'solution', before: 'Intro. It costs $& five dollars.', after: 'Intro. A fiver a month.' });
+  const [{ context, candidate_id }] = await db.execute<{ context: string; candidate_id: number | null }>(sql`SELECT context, candidate_id FROM edits WHERE id = ${ev2.edits[0].id}`);
+  assert.equal(Number(candidate_id), picked, 'edit linked to the chosen candidate');
+  assert.match(context, /\n\nEvidence:\n- we charge a fiver$/);
+  console.log('ok edit evidence');
 
   // ---- read models don't throw and filter by user ----
   const loop = await getLoopView(user.id);

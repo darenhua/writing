@@ -32,6 +32,10 @@ import type { GateDecision, ReflectionResult, ReflectionSnapshot, SignalEdit, Si
 export class BatchStateError extends Error {
   override name = 'BatchStateError';
 }
+/** No batch with this id. Named NotFoundError so the API answers 404. */
+export class BatchNotFoundError extends BatchStateError {
+  override name = 'NotFoundError';
+}
 /** The result names rows that do not belong to the batch's user. Nothing is written. */
 export class BatchOwnershipError extends Error {
   override name = 'BatchOwnershipError';
@@ -52,7 +56,7 @@ export async function listQueuedBatches(): Promise<{ id: number; user_id: number
 
 async function lockBatch(tx: Tx, batchId: number) {
   const [b] = await tx.select().from(reflectionBatches).where(eq(reflectionBatches.id, batchId)).for('update');
-  if (!b) throw new BatchStateError(`No batch ${batchId}.`);
+  if (!b) throw new BatchNotFoundError(`No batch ${batchId}.`);
   return b;
 }
 

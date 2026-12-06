@@ -37,6 +37,15 @@ export function isUniqueViolation(err: unknown, constraint: string): boolean {
   return false;
 }
 
+/** Evidence quotes stored in a generation's plan: one slot's, or all slots' (deduped) when slotIndex is null. */
+function evidenceOf(plan: unknown, slotIndex: number | null): string[] {
+  const slots = ((plan as { slots?: { slot_index?: number; evidence?: unknown }[] } | null)?.slots ?? []).filter(
+    (s) => slotIndex == null || s.slot_index === slotIndex,
+  );
+  const quotes = slots.flatMap((s) => (Array.isArray(s.evidence) ? s.evidence.filter((q): q is string => typeof q === 'string' && q.trim() !== '') : []));
+  return [...new Set(quotes.map((q) => q.trim()))];
+}
+
 async function usernameOf(userId: number, db: Executor): Promise<string> {
   const [u] = await db.select({ username: users.username }).from(users).where(eq(users.id, userId));
   if (!u) throw new SignalInputError(`No user ${userId}.`);
@@ -72,11 +81,21 @@ export async function recordFieldEdit(userId: number, req: EditRequest): Promise
     if (!owned) throw new SignalInputError(`No clarification ${req.clarification_id}.`);
 
     await updateClarification(userId, req.clarification_id, { [req.field]: after }, tx);
-    if (!diffs.length) return { edits: [], unreflected: await countUnreflected(userId, tx), username: await usernameOf(userId, tx) };
+    if (!diffs.length)
+      return {
+        edits: [],
+        unreflected: await countUnreflected(userId, tx),
+        username: await usernameOf(userId, tx),
+      };
 
     // Chosen candidates of this field's generations, newest first: the first text match wins.
     const chosen = await tx
-      .select({ id: candidates.id, text: candidates.text })
+      .select({
+        id: candidates.id,
+        text: candidates.text,
+        generation_id: candidates.generation_id,
+        slot_index: candidates.slot_index,
+      })
       .from(candidates)
       .innerJoin(generations, eq(generations.id, candidates.generation_id))
       .where(
@@ -88,24 +107,57 @@ export async function recordFieldEdit(userId: number, req: EditRequest): Promise
         ),
       )
       .orderBy(desc(generations.id));
-    const candidateFor = (text: string) => (text ? (chosen.find((c) => c.text.trim() === text)?.id ?? null) : null);
+    const candidateFor = (text: string) => (text ? (chosen.find((c) => c.text.trim() === text) ?? null) : null);
+
+    // The user's own terms for the reflector: the evidence quotes behind the
+    // linked candidate's slot, else every slot of the field's latest generation.
+    const [latest] = await tx
+      .select({ id: generations.id, plan: generations.plan })
+      .from(generations)
+      .where(and(eq(generations.user_id, userId), eq(generations.clarification_id, req.clarification_id), eq(generations.field, req.field)))
+      .orderBy(desc(generations.id))
+      .limit(1);
+    const plans = new Map<number, unknown>(latest ? [[latest.id, latest.plan]] : []);
+    for (const genId of new Set(chosen.map((c) => c.generation_id))) {
+      if (!plans.has(genId)) {
+        const [g] = await tx.select({ plan: generations.plan }).from(generations).where(eq(generations.id, genId));
+        plans.set(genId, g?.plan ?? null);
+      }
+    }
+    const contextFor = (link: { generation_id: number; slot_index: number } | null) => {
+      const quotes = link ? evidenceOf(plans.get(link.generation_id), link.slot_index) : latest ? evidenceOf(latest.plan, null) : [];
+      return quotes.length ? `${before}\n\nEvidence:\n${quotes.map((q) => `- ${q}`).join('\n')}` : before;
+    };
 
     const rows = await tx
       .insert(edits)
       .values(
-        diffs.map((d) => ({
-          user_id: userId,
-          clarification_id: req.clarification_id,
-          candidate_id: candidateFor(d.before_text),
-          field: req.field,
-          before_text: d.before_text,
-          after_text: d.after_text,
-          sentence_index: d.sentence_index,
-          context: before,
-        })),
+        diffs.map((d) => {
+          const link = candidateFor(d.before_text);
+          return {
+            user_id: userId,
+            clarification_id: req.clarification_id,
+            candidate_id: link?.id ?? null,
+            field: req.field,
+            before_text: d.before_text,
+            after_text: d.after_text,
+            sentence_index: d.sentence_index,
+            context: contextFor(link),
+          };
+        }),
       )
-      .returning({ id: edits.id, sentence_index: edits.sentence_index, before_text: edits.before_text, after_text: edits.after_text, candidate_id: edits.candidate_id });
-    return { edits: rows, unreflected: await countUnreflected(userId, tx), username: await usernameOf(userId, tx) };
+      .returning({
+        id: edits.id,
+        sentence_index: edits.sentence_index,
+        before_text: edits.before_text,
+        after_text: edits.after_text,
+        candidate_id: edits.candidate_id,
+      });
+    return {
+      edits: rows,
+      unreflected: await countUnreflected(userId, tx),
+      username: await usernameOf(userId, tx),
+    };
   });
 
   for (const e of result.edits) {
@@ -120,7 +172,12 @@ export async function recordFieldEdit(userId: number, req: EditRequest): Promise
     });
   }
   return {
-    edits: result.edits.map(({ id, sentence_index, before_text, after_text }) => ({ id, sentence_index, before_text, after_text })),
+    edits: result.edits.map(({ id, sentence_index, before_text, after_text }) => ({
+      id,
+      sentence_index,
+      before_text,
+      after_text,
+    })),
     unreflected: result.unreflected,
   };
 }
@@ -132,7 +189,10 @@ export async function recordFieldEdit(userId: number, req: EditRequest): Promise
  */
 export async function recordSwap(userId: number, req: SwapRequest): Promise<{ id: number }> {
   const out = await inTransaction(undefined, async (tx) => {
-    const [gen] = await tx.select().from(generations).where(and(eq(generations.id, req.generation_id), eq(generations.user_id, userId)));
+    const [gen] = await tx
+      .select()
+      .from(generations)
+      .where(and(eq(generations.id, req.generation_id), eq(generations.user_id, userId)));
     if (!gen) throw new SignalInputError(`No generation ${req.generation_id}.`);
     const slot = await tx
       .select()
@@ -158,9 +218,19 @@ export async function recordSwap(userId: number, req: SwapRequest): Promise<{ id
 
     const [row] = await tx
       .insert(mirrorChoices)
-      .values({ user_id: userId, generation_id: gen.id, shown_candidate_id: shown.id, picked_candidate_id: picked.id, source: 'user' })
+      .values({
+        user_id: userId,
+        generation_id: gen.id,
+        shown_candidate_id: shown.id,
+        picked_candidate_id: picked.id,
+        source: 'user',
+      })
       .returning({ id: mirrorChoices.id });
-    return { id: row.id, username: await usernameOf(userId, tx), unreflected: await countUnreflected(userId, tx) };
+    return {
+      id: row.id,
+      username: await usernameOf(userId, tx),
+      unreflected: await countUnreflected(userId, tx),
+    };
   });
   track(out.username, 'variant_swap', {
     mirror_choice_id: out.id,
@@ -176,7 +246,11 @@ async function openBatch(userId: number, db: Executor) {
   return (
     (
       await db
-        .select({ id: reflectionBatches.id, status: reflectionBatches.status, requested_at: reflectionBatches.requested_at })
+        .select({
+          id: reflectionBatches.id,
+          status: reflectionBatches.status,
+          requested_at: reflectionBatches.requested_at,
+        })
         .from(reflectionBatches)
         .where(and(eq(reflectionBatches.user_id, userId), inArray(reflectionBatches.status, ['queued', 'pulled', 'running'])))
     )[0] ?? null
@@ -190,7 +264,14 @@ export async function getSignalsView(userId: number, limit = 50): Promise<Signal
     countUnreflected(userId, db),
     openBatch(userId, db),
     db.select().from(edits).where(eq(edits.user_id, userId)).orderBy(desc(edits.id)).limit(limit),
-    db.execute<{ id: number; field: string; before: string; after: string; created_at: string; batch_id: number | null }>(sql`
+    db.execute<{
+      id: number;
+      field: string;
+      before: string;
+      after: string;
+      created_at: string;
+      batch_id: number | null;
+    }>(sql`
       SELECT m.id, g.field, s.text AS before, p.text AS after, m.created_at, m.batch_id
       FROM ${mirrorChoices} m
       JOIN ${generations} g ON g.id = m.generation_id
@@ -215,7 +296,13 @@ export async function getSignalsView(userId: number, limit = 50): Promise<Signal
       : [];
   const why = (pick: (i: (typeof infs)[number]) => number | null, id: number) => {
     const i = infs.find((x) => pick(x) === id);
-    return i ? { worse: i.why_before_worse, better: i.why_after_better, principle_keys: i.principle_keys } : null;
+    return i
+      ? {
+          worse: i.why_before_worse,
+          better: i.why_after_better,
+          principle_keys: i.principle_keys,
+        }
+      : null;
   };
 
   const recent: SignalsView['recent'] = [
@@ -253,7 +340,14 @@ export async function getSignalsView(userId: number, limit = 50): Promise<Signal
  * nothing new.
  */
 export async function requestReflection(userId: number): Promise<ReflectQueued> {
-  let out: { batch_id: number; signal_count: number; edits: number; swaps: number; base_version_id: number; username: string };
+  let out: {
+    batch_id: number;
+    signal_count: number;
+    edits: number;
+    swaps: number;
+    base_version_id: number;
+    username: string;
+  };
   try {
     out = await inTransaction(undefined, async (tx) => {
       const open = await openBatch(userId, tx);
@@ -272,7 +366,14 @@ export async function requestReflection(userId: number): Promise<ReflectQueued> 
         .where(and(eq(mirrorChoices.user_id, userId), isNull(mirrorChoices.batch_id)))
         .returning({ id: mirrorChoices.id });
       if (e.length + m.length === 0) throw new NoSignalsError(); // raced with another request
-      return { batch_id: batch.id, signal_count: e.length + m.length, edits: e.length, swaps: m.length, base_version_id: version_id, username: await usernameOf(userId, tx) };
+      return {
+        batch_id: batch.id,
+        signal_count: e.length + m.length,
+        edits: e.length,
+        swaps: m.length,
+        base_version_id: version_id,
+        username: await usernameOf(userId, tx),
+      };
     });
   } catch (err) {
     if (isUniqueViolation(err, 'reflection_batches_one_open')) throw new BatchOpenError(null);
