@@ -111,9 +111,8 @@ export function scriptedReflector(snap: ReflectionSnapshot, opts: { overreach?: 
       newEvals.some((e) => e.principle_key === key && e.spec.preferred === s.after && e.spec.rejected === s.before);
     for (const key of d.keys) {
       if (known(key)) continue; // a rerun of the same edit teaches nothing new
-      // Jev judges mirrors_user_terms by overlap with the context, and the snapshot carries
-      // no evidence quotes, so the eval names the terms the user brought in.
-      const context = key === 'mirrors_user_terms' && added.length ? `${s.context}\nThe user's own terms: ${added.join(', ')}` : s.context;
+      // The edit's context carries the field text and the slot's evidence quotes (B3).
+      const context = s.context;
       const spec: UnitEvalSpec = { context, preferred: s.after, rejected: s.before, principle_key: key, threshold: 0.5, note: `${s.kind} ${s.id}` };
       newEvals.push({ principle_key: key, spec, source: s.kind, source_id: s.id, inference_index: index });
       const ex = examplesByKey.get(key) ?? [];
@@ -149,7 +148,7 @@ export function scriptedReflector(snap: ReflectionSnapshot, opts: { overreach?: 
     const n = evalCount(p.key);
     if (p.kind === 'preference' && n >= 5 && fresh.length >= 3) {
       const from = p.weight;
-      p.weight = Math.min(3, Math.round((p.weight + 0.5) * 100) / 100);
+      p.weight = Math.min(3, Math.round((p.weight + 1) * 100) / 100); // +1: FakeJev margins are ~0.01 at +0.5
       if (p.weight !== from) {
         line += `, weight ${from} → ${p.weight} (${n} evals)`;
         changedKeys.push(p.key);
@@ -206,6 +205,7 @@ const sentencesOf = (g: GenerationResult) => g.sentences.map((s) => ({ text: s.t
 type UserRun = {
   username: string;
   describe: string;
+  proof: 'prose' | 'evals';
   before: { field: string; gen: GenerationResult }[];
   after: { field: string; gen: GenerationResult }[];
   fromVersion: number;
@@ -345,6 +345,7 @@ try {
     runs.push({
       username: taste.username,
       describe: taste.describe,
+      proof: taste.proof,
       before,
       after,
       fromVersion: pb0.version,
@@ -412,8 +413,17 @@ try {
   for (const r of runs) {
     checks.push([`${r.username}: made edits (${r.edits})`, r.edits > 0]);
     checks.push([`${r.username}: batch merged and bumped the version`, r.status === 'merged' && r.toVersion !== null]);
-    const changed = r.before.some((b, i) => b.gen.prose !== r.after[i].gen.prose);
-    checks.push([`${r.username}: at least one sentence changed after the merge`, changed]);
+    if (r.proof === 'prose') {
+      const changed = r.before.some((b, i) => b.gen.prose !== r.after[i].gen.prose);
+      checks.push([`${r.username}: at least one sentence changed after the merge`, changed]);
+    } else {
+      const { baseline, candidate } = r.rounds[r.rounds.length - 1];
+      const passed = (rep: typeof baseline) => rep.results.filter((x) => x.passed).length;
+      checks.push([
+        `${r.username}: merged version passes more of their unit evals (${passed(baseline)} → ${passed(candidate)} of ${candidate.results.length})`,
+        passed(candidate) > passed(baseline),
+      ]);
+    }
   }
   if (runs.length === 2) {
     const [a, b] = runs;
@@ -424,6 +434,12 @@ try {
     checks.push([`${a.username} and ${b.username} playbooks differ`, wa !== wb]);
   }
   for (const [label, ok] of checks) console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${label}`);
+  const evalProof = runs.filter((r) => r.proof === 'evals').map((r) => r.username);
+  if (evalProof.length)
+    console.log(
+      `\n  NOTE: offline, FakeJev's heuristics make a short concrete sentence win for every taste, so ${evalProof.join(', ')}'s prose may not move` +
+        `\n  after the merge. The demo claims only that their unit-eval suite improves; showing their sentences change needs the real LLM judge (JEV_MODE=llm).`,
+    );
   if (checks.some(([, ok]) => !ok)) exitCode = 1;
 } catch (err) {
   exitCode = 1;

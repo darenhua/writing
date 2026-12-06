@@ -131,9 +131,12 @@ principles; most get confidence below 0.5.
 
 For each inference with confidence ≥ 0.5, one eval per principle key (at most
 two): `preferred` = the user's text, `rejected` = the replaced text, `context` =
-the signal's field plus its context (if `context` is null, use the field name
-and the surrounding sentences you can see; `mirrors_user_terms` evals must carry
-the terms the user mirrored, or Jev has nothing to compare against).
+the signal's field plus its context. An edit's `context` is the field text
+before the save, then `\n\nEvidence:\n- quote` lines from the writer's slot
+when there were any; keep the evidence, since `mirrors_user_terms` is judged
+against it. If `context` is null or has no evidence, use the field name and the
+surrounding sentences you can see, and do not write `mirrors_user_terms` evals
+from that signal (Jev would have no user terms to compare against).
 `threshold` 0.5 unless the principle's existing evals use another value.
 `source` is `edit` or `mirror_choice`, `source_id` the signal id,
 `inference_index` its index in `inferences.json`.

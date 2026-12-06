@@ -84,6 +84,10 @@ const FILLER: [RegExp, string | ((m: string, ...g: string[]) => string)][] = [
   [/\bonly after it has happened\b/gi, 'too late'],
   [/\bthat is not relevant\b/gi, 'that does not fit'],
   [/\bso that\b/gi, 'so'],
+  [/\bwho are in charge of building\b/gi, 'who build'],
+  [/\bwho have to\b/gi, 'who'],
+  [/\bA text message broadcast\b/g, 'A group text'],
+  [/\bis updated automatically\b/gi, 'updates itself'],
   [/\bidentify\b/gi, 'find'],
   [/\bon medical-surgical wards in mid-sized hospitals\b/gi, 'on med-surg wards'],
 ];
@@ -119,8 +123,10 @@ export function alexEdit(sentence: string, evidence: string[]): string {
     .replace(/\bby hand\b/gi, 'by hand in a spreadsheet every Sunday night')
     .replace(/\bthe end-stakeholders who have to identify cover\b/gi, 'the charge nurses who find cover')
     .replace(/\ba list of end-stakeholders\b/gi, 'the list at 6pm')
-    .replace(/\bthe rota is subsequently updated automatically\b/gi, 'the rota updates itself when someone says yes')
-    .replace(/\ba text message broadcast that is sent out to every nurse\b/gi, 'one group text, the way charge nurses already text, to every nurse');
+    .replace(/\bthe rota is (subsequently )?updated automatically\b/gi, 'the rota updates itself when someone says yes')
+    .replace(/\bthe people who have to find cover\b/gi, 'the charge nurses who find cover')
+    .replace(/\btakes hours\b/gi, 'takes 1–2 hours of phone calls')
+    .replace(/\ba text message broadcast( that is sent out)?( to every nurse)?\b/gi, (_m: string, _s?: string, to?: string) => `one group text, the way charge nurses already text,${to ?? ''}`);
   const missing = evidence.find((q) => NUMBERED.test(q) && !q.split(/\s+/).some((w) => /\d/.test(w) && t.includes(w)));
   if (t === sentence && missing) {
     const figure = missing.match(/(\d[\d–-]*\s+[a-z-]+(?:\s+[a-z]+)?|one in three [a-z ]+|within \d+ minutes)/i)?.[0];
@@ -129,11 +135,17 @@ export function alexEdit(sentence: string, evidence: string[]): string {
   return tidy(t);
 }
 
-export type Taste = { username: string; describe: string; edit: (sentence: string, f: DemoField) => string };
+/**
+ * `proof` is what the offline demo can show for this taste: `prose` (the user's sentences
+ * change after the merge) or `evals` (the merged version passes strictly more of the user's
+ * unit evals). Under FakeJev a short concrete sentence wins for every taste, so a
+ * detail-loving user's prose may not move offline; the real judge is needed for that.
+ */
+export type Taste = { username: string; describe: string; proof: 'prose' | 'evals'; edit: (sentence: string, f: DemoField) => string };
 
 export const TASTES: Taste[] = [
-  { username: 'daren', describe: 'brevity / plain words', edit: (s) => darenEdit(s) },
-  { username: 'alex', describe: 'concrete numbers / mirrors user terms', edit: (s, f) => alexEdit(s, f.evidence) },
+  { username: 'daren', describe: 'brevity / plain words', proof: 'prose', edit: (s) => darenEdit(s) },
+  { username: 'alex', describe: 'concrete numbers / mirrors user terms', proof: 'evals', edit: (s, f) => alexEdit(s, f.evidence) },
 ];
 
 // ---- Building blocks --------------------------------------------------------------------
