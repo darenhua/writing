@@ -75,8 +75,7 @@ DELETE FROM mirror_choices WHERE user_id = (SELECT id FROM _u);
 DELETE FROM reflection_batches WHERE user_id = (SELECT id FROM _u);
 DELETE FROM generations WHERE user_id = (SELECT id FROM _u);
 DELETE FROM playbook_versions WHERE playbook_id IN (SELECT id FROM playbooks WHERE user_id = (SELECT id FROM _u));
-DELETE FROM playbooks WHERE user_id = (SELECT id FROM _u);
-DELETE FROM clarifications WHERE user_id = (SELECT id FROM _u) AND title IN (${PROJECTS.map((p) => q(p.title)).join(', ')});`);
+DELETE FROM playbooks WHERE user_id = (SELECT id FROM _u);`);
 // base playbook if missing
 out.push(`INSERT INTO playbooks (user_id, name) SELECT NULL, 'base' WHERE NOT EXISTS (SELECT 1 FROM playbooks WHERE user_id IS NULL);
 INSERT INTO playbook_versions (playbook_id, version, status, created_by, content)
@@ -100,7 +99,8 @@ PROJECTS.forEach((p, pi) => {
   const vAt = Math.min(4, 1 + pi);
   const f = p.fields as Record<string, string[]>;
   out.push(`INSERT INTO clarifications (user_id, title, status, ideal_user, problem, solution, created_at, updated_at)
-  VALUES ((SELECT id FROM _u), ${q(p.title)}, 'complete', ${q(f.ideal_user.join(' '))}, ${q(f.problem.join(' '))}, ${q(f.solution.join(' '))}, ${day(4 - pi)}, ${day(1)});`);
+  SELECT (SELECT id FROM _u), ${q(p.title)}, 'complete', ${q(f.ideal_user.join(' '))}, ${q(f.problem.join(' '))}, ${q(f.solution.join(' '))}, ${day(4 - pi)}, ${day(1)}
+  WHERE NOT EXISTS (SELECT 1 FROM clarifications WHERE user_id = (SELECT id FROM _u) AND title = ${q(p.title)});`);
   const cid = `(SELECT id FROM clarifications WHERE user_id = (SELECT id FROM _u) AND title = ${q(p.title)})`;
   for (const [field, sents] of Object.entries(f)) {
     const plan = { slots: sents.map((s, i) => ({ slot_index: i, question: field.replace('_', ' '), point: s, evidence: [`"${s}"`] })), bullets: [{ question: field, points: sents.map((s) => ({ point: s, sentence: s })) }] };
