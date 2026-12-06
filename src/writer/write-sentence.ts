@@ -7,7 +7,7 @@ import { CLIMB, type ClimbIteration, type ClimbVariant, type EffectivePlaybook, 
 // different angles; later iterations revise the best so far, aimed at its
 // weakest principles. Choice probabilities are relative to the set judged
 // together, so from iteration 2 on the incumbent is re-judged beside the new
-// variants (it appears with angle "kept"). Iteration 1 also judges the
+// variants (it appears with angle "kept"). Iteration 2 also judges the
 // clarifier's sentence as written (angle "draft"). No database access: generate.ts
 // persists the result.
 
@@ -15,7 +15,8 @@ export type DraftFn = (input: {
   slot: SentenceSlot;
   writerSection: string;
   principles: Principle[];
-  best?: { text: string; weakest: Principle[] };
+  /** From iteration 2: the best so far, its weakest principles and the angle it came from (revisions keep it). */
+  best?: { text: string; weakest: Principle[]; angle?: string };
   n: number;
 }) => Promise<{ text: string; angle?: string }[]>;
 
@@ -58,6 +59,7 @@ export async function writeSentence(slot: SentenceSlot, playbook: EffectivePlayb
   const context = renderJevContext(slot);
   const iterations: ClimbIteration[] = [];
   let best: ClimbVariant | null = null;
+  let bestAngle: string | undefined; // the winning angle, carried through "kept" re-judges
 
   for (let attempt = 1; attempt <= CLIMB.iterations; attempt++) {
     if (attempt > 1 && deps.deadline && Date.now() > deps.deadline) break;
@@ -66,12 +68,9 @@ export async function writeSentence(slot: SentenceSlot, playbook: EffectivePlayb
       slot,
       writerSection,
       principles,
-      best: best ? { text: best.text, weakest } : undefined,
+      best: best ? { text: best.text, weakest, angle: bestAngle } : undefined,
       n: CLIMB.variantsPerIteration,
     });
-    // Iteration 1 also judges the clarifier's own sentence, so the climb never returns
-    // something Jev likes less than what the clarifier wrote.
-    if (!best) drafted.unshift({ text: slot.point.trim(), angle: DRAFT_ANGLE });
     // Drop empties and repeats (of each other and of the incumbent).
     const seen = new Set(best ? [best.text] : []);
     const fresh = drafted.filter((d) => {
@@ -80,6 +79,11 @@ export async function writeSentence(slot: SentenceSlot, playbook: EffectivePlayb
       seen.add(t);
       return true;
     }).map((d) => ({ text: d.text.trim(), angle: d.angle }));
+    // The clarifier's own sentence is judged in iteration 2, beside the incumbent, so the
+    // climb never returns something Jev likes less than what the clarifier wrote (and
+    // iteration 1 is all the writer's). It also fills in when the writer drafted too little.
+    const point = slot.point.trim();
+    if (point && !seen.has(point) && (attempt === 2 || (best ? 1 : 0) + fresh.length < 2)) fresh.unshift({ text: point, angle: DRAFT_ANGLE });
     if (!fresh.length) break;
 
     const texts = [...(best ? [best.text] : []), ...fresh.map((f) => f.text)];
@@ -97,6 +101,7 @@ export async function writeSentence(slot: SentenceSlot, playbook: EffectivePlayb
 
     const winner = variants[bestIndex];
     const improved = !best || winner.text !== best.text;
+    if (winner.angle !== KEPT_ANGLE) bestAngle = winner.angle;
     best = winner;
     deps.onJudged?.({
       slot_index: slot.slot_index,

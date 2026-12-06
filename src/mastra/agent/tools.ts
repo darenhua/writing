@@ -82,6 +82,8 @@ export const writeField = createTool({
         },
       };
     } catch (err) {
+      const e = err instanceof Error ? err : new Error(String(err));
+      console.warn(`[write_field] writer skipped for ${field}, saving the draft: ${e.name}: ${e.message.slice(0, 200)}`);
       await updateClarification(userId, clarificationId, { [field]: value });
       return { saved: field, writer: { skipped: err instanceof Error && err.name === 'WriterTimeoutError' ? 'timeout' : 'error' } };
     }

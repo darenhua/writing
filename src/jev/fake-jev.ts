@@ -8,7 +8,8 @@
 //        brevity            shorter is better (about 18 words is neutral)
 //        plain_words        penalizes long words (10+ letters) and a small jargon list
 //        leads_with_subject penalizes openers like "In order to", "When", "There is", "-ing"
-//        mirrors_user_terms rewards overlap of content words with the request context
+//        mirrors_user_terms rewards coverage of the evidence terms (the context's "> " quote
+//                           lines), plus a bonus for keeping a figure (a digit) from the context
 //        no_banned_words    hard rule: fails if the candidate contains a banned word
 //
 //   2. An EXAMPLE SHIFT, read from the principle's `examples` (before/after pairs). For each
@@ -90,6 +91,26 @@ export function bannedWords(p: Principle): Set<string> {
   return out;
 }
 
+/** mirrors_user_terms tuning, in logits. */
+export const MIRROR = { base: 0.5, coverageGain: 2.5, figureBonus: 0.5 };
+
+/**
+ * Content words of the user's evidence: the "> " quote lines of the context (see
+ * renderJevContext in src/writer/write-sentence.ts), or the whole context when it has none.
+ */
+export function evidenceTerms(context: string): Set<string> {
+  const quotes = context
+    .split('\n')
+    .filter((l) => l.startsWith('> '))
+    .map((l) => l.slice(2));
+  return content(quotes.length ? quotes.join(' ') : context);
+}
+
+/** Figures: digit runs, ranges such as 1–2 normalized to 1-2, decimals and percents. */
+export function figuresIn(text: string): string[] {
+  return (text.match(/\d+(?:[.,]\d+)?(?:\s*[–—-]\s*\d+(?:[.,]\d+)?)?%?/g) ?? []).map((f) => f.replace(/\s*[–—-]\s*/, '-'));
+}
+
 function heuristic(key: string, candidate: string, context: string): number {
   const ws = words(candidate);
   switch (key) {
@@ -105,12 +126,16 @@ function heuristic(key: string, candidate: string, context: string): number {
       return WEAK_OPENERS.has(first) || first.endsWith('ing') ? -1.5 : 1.5;
     }
     case 'mirrors_user_terms': {
-      const ctx = content(context);
+      // Coverage of the user's evidence terms (not of the candidate's own words, which would
+      // favor short candidates), plus a bonus for keeping a figure the user gave.
+      const ev = evidenceTerms(context);
+      if (!ev.size) return 0;
       const mine = content(candidate);
-      if (!ctx.size || !mine.size) return 0;
       let shared = 0;
-      for (const w of mine) if (ctx.has(w)) shared++;
-      return -1.5 + 6 * (shared / mine.size);
+      for (const w of ev) if (mine.has(w)) shared++;
+      const figures = figuresIn(context);
+      const keepsFigure = figuresIn(candidate).some((f) => figures.includes(f));
+      return MIRROR.base + MIRROR.coverageGain * (shared / ev.size) + (keepsFigure ? MIRROR.figureBonus : 0);
     }
     default:
       return 0;

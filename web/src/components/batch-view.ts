@@ -113,7 +113,7 @@ class BatchView extends WrElement<BatchDetail> {
 
     const gate = b.gate
       ? `<div class="gate"><div class="verdict ${b.gate.merge ? 'merge' : 'reject'}">${b.gate.merge ? 'Gate passed' : 'Gate failed'}: candidate ${pct(b.gate.candidate.pass_rate)} vs baseline ${pct(b.gate.baseline.pass_rate)}</div>
-          <ul>${b.gate.reasons.map((r) => `<li class="${/drops|<|fail/i.test(r) ? 'fail' : ''}">${esc(r)}</li>`).join('')}</ul></div>`
+          <ul>${b.gate.reasons.map((r) => `<li class="${/\bdrops \d|\s<\s|\bfail/i.test(r) ? 'fail' : ''}">${esc(r)}</li>`).join('')}</ul></div>`
       : `<p class="muted">${open ? 'Waiting for the eval rounds.' : 'No gate decision recorded.'}</p>`;
 
     const outcome =
