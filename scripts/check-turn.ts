@@ -2,14 +2,10 @@
 // model, in a throwaway database, and prints per-call timing, the status and the questions.
 // Usage: npx tsx --env-file=.env scripts/check-turn.ts [--advise]
 // --advise also answers the questions (with quoted evidence) and times one advisor call on that log.
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { withTestDatabase } from './test-db';
 
-process.env.DATA_DIR = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'writing-turn-'));
-delete process.env.DATABASE_URL;
-
-const db = await import('../src/mastra/db');
+const code = await withTestDatabase(async () => {
+const db = await import('../src/domain');
 const { runTurn } = await import('../src/mastra/agent/run');
 const { MASTER_MODEL, clarifier } = await import('../src/mastra/agent/clarifier');
 
@@ -94,4 +90,6 @@ if (process.argv.includes('--advise') && result.status === 'needs_answers') {
   console.log(`advisor thought summary: ${advice.reasoning.length} chars`);
   console.log(advice.advice);
 }
-process.exit(result.status === 'failed' ? 1 : 0);
+return result.status === 'failed' ? 1 : 0;
+});
+process.exit(code);
