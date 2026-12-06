@@ -157,10 +157,10 @@ export const evidenceLinks = pgTable(
   (t) => [primaryKey({ columns: [t.event_id, t.evidence_id] })],
 );
 
-// One queued run of the master agent on a research run. MCP tools enqueue a
-// turn and return at once; a backend worker claims it (FOR UPDATE SKIP LOCKED),
+// One queued run of the master agent on a research run. Starting or answering a clarification enqueues a
+// turn and returns at once; a backend worker claims it (FOR UPDATE SKIP LOCKED),
 // keeps heartbeat_at fresh while it runs, and stores the outcome in result
-// (JSON TurnResult) for wait_for_research. A research run has at most one
+// (JSON TurnResult) for status requests. A research run has at most one
 // queued or running turn.
 export const researchTurns = pgTable(
   'research_turns',

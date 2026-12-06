@@ -4,34 +4,38 @@ A backend that bridges a Claude Code session to a server-side research agent, ov
 
 ## How it works
 
+There are two ways in, both with the same username:
+
 ```
-Claude Code (user)                          writing backend (Hono, one process)
-──────────────────                          ───────────────────────────────────
-/writing:clarify ─▶ clarifier subagent ──MCP──▶ start_clarification ─┐ records input,
-                     │   ▲                      reply_to_research   ─┤ queues a turn,
-                     │   │                                           │ returns "running"
-                     │   └── questions/report ◀ wait_for_research ◀──┤ (long-polls ≤25 s)
-                     │                                               ▼
-                     │                                 turn worker ─▶ research agent (Mastra)
-                     └─ writing-chat CLI ──POST /api/v1/evidence──▶ verbatim chat snapshots
-                                                                     │
-browser ─▶ web frontend (static) ──/api/v1──▶ same backend ◀─────────┘ Postgres
+Claude Code (user)                               writing backend (Hono, one process)
+──────────────────                               ───────────────────────────────────
+/writing:clarify ─▶ clarifier subagent ─▶ writing-chat CLI ──/api/v1/cli──▶ start / reply: record input,
+  (plugin)              │   ▲              (X-Username)                     queue a turn, return 202
+                        │   └── questions/report ◀── status --wait ◀──────  (holds ≤25 s per request)
+                        └─ writing-chat attach ──/api/v1/evidence──▶ verbatim chat snapshots
+                                                                             │
+any MCP client ──/mcp──▶ clarify_project ─▶ autonomous run, returns a link   ▼
+                                                     turn worker ─▶ research agent (Mastra)
+browser ─▶ web frontend (static) ──/api/v1──▶ same backend ◀──────────────── Postgres
 ```
 
-1. The `/writing:clarify` skill starts the plugin's `clarifier` subagent, so the long back-and-forth stays out of the main conversation.
+**Interactive, through the plugin (`/writing:clarify`):**
+
+1. The `/writing:clarify` skill starts the plugin's `clarifier` subagent, so the long back-and-forth stays out of the main conversation. The subagent has only Bash; the plugin adds no MCP server.
 2. The subagent can't see the main conversation, so it reads it with the `writing-chat` CLI, from the session transcript on disk.
-3. It opens a clarification with a short brief. The call returns at once; the research agent's turn is queued.
-4. The subagent calls `wait_for_research`, which waits up to about 20 seconds and returns the agent's questions, or `still_running`, in which case it calls again.
-5. For each round, the subagent searches the chat. The CLI uploads the supporting messages verbatim as evidence, so a model never retypes them. The subagent answers each question, citing those evidence ids, and waits again.
-6. The agent saves fields as it goes. When it's done, it writes a compact report with its second skill, and `wait_for_research` returns it. The subagent hands the report and a dashboard link back to the main conversation.
+3. `writing-chat start` opens a clarification with a short brief. The server queues the research agent's turn and answers at once; the CLI then waits for the turn (each status request holds up to 25 s, and the CLI keeps asking for up to about 100 s, which fits one Bash call).
+4. For each round, the subagent searches the chat. `writing-chat attach` uploads the supporting messages verbatim as evidence, so a model never retypes them. `writing-chat reply` answers each question, citing those evidence ids, and waits again.
+5. The agent saves fields as it goes. When it's done, it writes a compact report with its second skill. The subagent hands the report and the story link back to the main conversation.
 
-The server can't call into Claude Code, so the whole conversation lives in the database and each agent turn is stateless. Turns run in the backend's worker, not inside MCP requests: a turn can take minutes (the advisor alone can take two), longer than an MCP client will hold a request open.
+**Fire-and-forget, over MCP (`clarify_project`):** Claude sends the conversation's context once, and the tool returns the story link at once. The research agent then works without asking questions (an *autonomous* run) and the result appears on the dashboard. If the agent stops early it gets one nudge to finish; then the run fails rather than waiting for answers nobody will give.
+
+The server can't call into Claude Code, so the whole conversation lives in the database and each agent turn is stateless. Turns run in the backend's worker, not inside requests: a turn can take minutes (the advisor alone can take two), longer than a client will hold a request open.
 
 ### Processes
 
 | Process | Code | Dev | Production |
 | --- | --- | --- | --- |
-| Backend: MCP (`/mcp`), REST API (`/api/v1`), turn worker | `src/server.ts` | `127.0.0.1:4111` | `mcp.writing.<domain>`, and `/api/*` on `web.writing.<domain>` |
+| Backend: MCP (`/mcp`), REST API (`/api/v1`, with the CLI's `/api/v1/cli`), turn worker | `src/server.ts` | `127.0.0.1:4111` | `mcp.writing.<domain>`, and `/api/*` on `web.writing.<domain>` |
 | Web frontend: the user dashboard, static files | `web/` | `127.0.0.1:4112`, forwards `/api` to the backend | `web.writing.<domain>` |
 | Mastra Studio: admin view of the agent | `src/mastra/index.ts` | `npm run studio`, `127.0.0.1:4113` | `dashboard.writing.<domain>` |
 
@@ -94,10 +98,11 @@ A migration must work with the previous release too, because a rollback runs the
 
 The repo is also a plugin marketplace. The plugin bundles:
 
-- the MCP server connection (`plugin/.mcp.json`)
 - the `/writing:clarify` skill (`plugin/skills/clarify`)
-- the `clarifier` subagent (`plugin/agents/clarifier.md`)
-- the `writing-chat` CLI (`plugin/bin/writing-chat`). It has no dependencies. It reads `~/.claude/projects/<cwd>/<$CLAUDE_CODE_SESSION_ID>.jsonl` and supports `sessions`, `messages` (with `--grep`, `--role`, `--around`), `show` and `attach`.
+- the `clarifier` subagent (`plugin/agents/clarifier.md`), which has only Bash
+- the `writing-chat` CLI (`plugin/bin/writing-chat`). It has no dependencies. It reads `~/.claude/projects/<cwd>/<$CLAUDE_CODE_SESSION_ID>.jsonl` (`sessions`, `messages` with `--grep`, `--role`, `--around`, `show`, `attach`) and talks to the research agent (`whoami`, `start`, `status`, `reply`).
+
+The plugin adds no MCP server.
 
 ```sh
 claude plugin marketplace add darenhua/writing
@@ -106,7 +111,9 @@ claude plugin install writing@writing-marketplace --config username=<your-userna
 
 Or inside Claude Code: `/plugin marketplace add darenhua/writing`, then `/plugin install writing@writing-marketplace`, which asks for a username. Change it later with `/plugin configure writing@writing-marketplace`.
 
-The plugin connects to `http://127.0.0.1:4111/mcp`. To use another server, set `WRITING_MCP_URL` in the environment Claude Code starts from (production: `https://mcp.writing.52-8-99-85.sslip.io/mcp`; a worktree slot: `http://127.0.0.1:417N/mcp`). The server must be reachable from the user's machine, so a shared server needs a public HTTPS URL.
+The CLI talks to `https://web.writing.52-8-99-85.sslip.io` (production, where `/api/*` reaches the backend). To use another server, set `WRITING_URL` in the environment Claude Code starts from (local dev: `http://127.0.0.1:4112`; a worktree slot: `http://127.0.0.1:412N`), or pass `--server`. The username comes from the plugin's setting; `--username` or `WRITING_USERNAME` override it.
+
+For the fire-and-forget version, add the MCP endpoint to any MCP client with an `X-Username: <name>` header (production: `https://mcp.writing.52-8-99-85.sslip.io/mcp`; local: `http://127.0.0.1:4111/mcp`) and ask it to clarify your project.
 
 Then, in a conversation about your project, run `/writing:clarify`.
 
@@ -114,9 +121,9 @@ Then, in a conversation about your project, run `/writing:clarify`.
 
 There are no passwords yet. A username is the whole account: 2 to 32 letters, digits, `_` or `-`, matched case-insensitively. The first time a username is used, from Claude Code or the dashboard, the account is created.
 
-**Over MCP**, the plugin sends the username from its settings as the `X-Username` header, and `server.mcpOptions.setRequestAuth` turns it into the request's auth info. Without the header (for example, a hand-added MCP server), tools take a `username` argument and Claude asks for it. When both are present the header wins, so a model can't switch accounts by passing another name.
+**From Claude Code**, the CLI sends the username from the plugin's settings as the `X-Username` header. An MCP client sends the same header from its MCP config, and `setRequestAuthFromHeader` turns it into the request's auth info. Without the header (for example, a hand-added MCP server), tools take a `username` argument and Claude asks for it. When both are present the header wins, so a model can't switch accounts by passing another name.
 
-**In the browser**, the frontend's `/login` page posts a username to `POST /api/v1/login`, which sets a signed session cookie: an HMAC over the user id, valid for 90 days. `/dashboard` shows that account; it lists that user's clarifications, each with its research trace. `whoami` returns a one-click sign-in link (`/api/v1/login?username=<name>&next=/dashboard`). That's no weaker than the form, since the form only needs the username too.
+**In the browser**, the frontend's `/login` page posts a username to `POST /api/v1/login`, which sets a signed session cookie: an HMAC over the user id, valid for 90 days. The dashboard (`/stories`, `/research`) shows that account. `whoami` returns a one-click sign-in link (`/api/v1/login?username=<name>&next=/stories`). That's no weaker than the form, since the form only needs the username too.
 
 Since a username is all it takes, anyone who knows yours can act as you. Treat this as identification, not authentication, until real auth (OAuth) lands.
 
@@ -156,18 +163,18 @@ Live checks (they need `.env`):
 
 ## MCP tools
 
-| Tool | Called by | What it does |
-| --- | --- | --- |
-| `whoami` | anyone | The account (created on first use) and a dashboard sign-in link |
-| `start_clarification` | clarifier subagent | Opens a clarification with a title and brief, queues the agent's first turn, and returns at once: `{ research_id, status: 'running', poll_after_ms }` |
-| `wait_for_research` | clarifier subagent | Waits up to `wait_seconds` (default 20, at most 25) for the current turn. Returns `needs_answers` with question ids and the evidence upload URL and token, `complete` with the report, `failed`, or `still_running` (call again) |
-| `reply_to_research` | clarifier subagent | Answers questions by id, with `evidence_ids`, queues the next turn, and returns at once with `status: 'running'` |
-| `get_clarification` | anyone | Status, fields and report of one clarification |
-| `list_clarifications` | anyone | The user's clarifications with links |
+| Tool | What it does |
+| --- | --- |
+| `whoami` | The account (created on first use) and a dashboard sign-in link |
+| `clarify_project` | Starts an autonomous clarification from `title` and `context` (everything relevant from the conversation) and returns at once with `story_url`. Its description tells Claude to give the user the link and carry on, not to wait or poll |
+| `get_clarification` | Status, fields and report of one clarification |
+| `list_clarifications` | The user's clarifications with links |
 
-Each takes an optional `username`, used only without the header. The tools return what the subagent needs next, never raw rows. A reply while a turn is still running is refused with a message telling the subagent to wait.
+Each takes an optional `username`, used only without the header. The interactive back-and-forth isn't on MCP: the plugin's subagent holds it through the CLI.
 
-**Turns.** `start_clarification` and `reply_to_research` record the input, mark the research `running` and insert a row in `research_turns`, in one transaction. Every backend process runs a worker that claims queued turns with `FOR UPDATE SKIP LOCKED`, so with two processes, or a restart, a turn runs exactly once. A running turn heartbeats every 10 s; a turn whose process died is requeued after 45 s by any backend, and fails after three tries. On SIGTERM a backend hands its running turns straight back to the queue. A research run has at most one queued or running turn (a partial unique index). `wait_for_research` polls the database, so it works whichever process runs the turn.
+**Turns.** Starting or answering a clarification records the input, marks the research `running` and inserts a row in `research_turns`, in one transaction. Every backend process runs a worker that claims queued turns with `FOR UPDATE SKIP LOCKED`, so with two processes, or a restart, a turn runs exactly once. A running turn heartbeats every 10 s; a turn whose process died is requeued after 45 s by any backend, and fails after three tries. On SIGTERM a backend hands its running turns straight back to the queue. A research run has at most one queued or running turn (a partial unique index). Status requests poll the database, so they work whichever process runs the turn.
+
+**Modes.** `research.mode` is `interactive` (the CLI answers questions) or `autonomous` (`clarify_project`). An autonomous run refuses answers, and its `ask_user_agent` tool refuses to ask.
 
 ## REST API
 
@@ -176,29 +183,45 @@ Each takes an optional `username`, used only without the header. The tools retur
 | Route | Auth | What |
 | --- | --- | --- |
 | `POST /login` `{ username }` | none | Signs in (creating the account) and sets the session cookie |
-| `GET /login?username=&next=` | none | The one-click link from `whoami`: signs in and redirects within `/dashboard` |
+| `GET /login?username=&next=` | none | The one-click link from the MCP tools and the CLI: signs in and redirects within `/stories` or `/research` |
 | `POST /logout` | none | Clears the cookie |
 | `GET /me` | cookie | The signed-in user |
 | `GET /clarifications` | cookie | The user's clarifications, newest first |
 | `GET /clarifications/:id` | cookie | One clarification: fields, report and every research run's trace and evidence |
+| `GET /research` | cookie | The user's research runs, newest first, with their story's title, mode and counts |
+| `GET /research/:id` | cookie | One run's trace and evidence, with its story |
 | `POST /evidence` `{ token, messages }` | evidence token | The `writing-chat` CLI's upload of verbatim chat messages |
 
 Responses leave out user ids and evidence tokens.
+
+`/api/v1/cli` is the `writing-chat` CLI's API. It signs in by the `X-Username` header, like MCP, never by the cookie.
+
+| Route | What |
+| --- | --- |
+| `GET /cli/whoami` | The account and a dashboard link |
+| `POST /cli/clarifications` `{ title, brief }` | Opens an interactive clarification and queues the first turn: `202 { story_id, research_id, status: 'running' }` |
+| `GET /cli/research/:id?wait=<s>` | Where the run stands, holding up to 25 s while a turn runs: `running`, `needs_answers` (question ids, round, evidence upload URL and token), `complete` (report and fields) or `failed` |
+| `POST /cli/research/:id/answers` `{ answers }` | One answer per question id with `evidence_ids`; queues the next turn: `202`. 409 while a turn runs, for a finished run, or for an autonomous one; 404 for another user's run |
 
 ## Tables
 
 - `users`: `id`, `username` (unique, case-insensitive)
 - `clarifications`: `user_id`, `title`, `status` (`researching`, `needs_answers`, `complete` or `failed`), the five fields and `report`
-- `research`: one research agent run per clarification for now. Its `field` column can later scope a run to one field. It also holds `status` and `evidence_token`.
+- `research`: one research agent run per clarification for now. Its `field` column can later scope a run to one field. It also holds `status`, `mode` (`interactive` or `autonomous`) and `evidence_token`.
 - `research_events`: the run's sequential trace. Each row has an `actor` (`agent`, `user_agent` or `system`), a `kind` (`reasoning`, `text`, `tool_call`, `tool_result`, `question` or `answer`), an optional `field`, `content` and JSON `data`.
 - `evidence`: verbatim chat snapshots uploaded by the CLI. `evidence_links` attaches them to answer events, the way a chat message carries attachments.
-- `research_turns`: the queue of agent turns: `status` (`queued`, `running`, `done` or `failed`), `attempts`, the worker that claimed it and its heartbeat, and the outcome as JSON for `wait_for_research`.
+- `research_turns`: the queue of agent turns: `status` (`queued`, `running`, `done` or `failed`), `attempts`, the worker that claimed it and its heartbeat, and the outcome as JSON for status requests.
 
-The dashboard shows each run as a group chat:
+The dashboard is plain HTML with no colors. A sidebar has **Stories**, **Research** and a **Log in** / **Log out** button. Every page needs a signed-in user and otherwise sends you to `/login`, a single username field, and back.
 
-- The research agent's messages and questions are on the left. Its thinking is collapsed, and tool calls are dim rows.
-- "Your Claude" answers are on the right, with their evidence shown as quote cards.
-- Each field links to just its part of the trace.
+| Page | Shows |
+| --- | --- |
+| `/stories` | The user's clarifications (stories): title, status, number of research runs, last update |
+| `/stories/<id>` | The five fields, each with a "Why" link into the research log filtered to that field; the report; the story's research runs |
+| `/research` | Every research run: its story (linked), mode, status, rounds of questions, quotes, start time |
+| `/research/<id>` | The run as a chat: the research agent's messages and numbered questions on one side, "Your Claude" answers on the other with their quoted evidence attached, and collapsed thinking and tool calls in between. `?field=` shows one field's part |
+
+Old `/dashboard` links redirect to `/stories`.
 
 ## Test
 
@@ -210,8 +233,8 @@ npm run typecheck
 ```
 
 - `npm run test:turns`: the concurrency paths. Two backends booting together on an empty database both come up and the migrations apply once; two worker processes draining one queue run every turn exactly once; a turn whose worker died is requeued; concurrent appends to one research log don't collide.
-- `npm run test:agent`: the full clarification loop through the backend's HTTP app, its worker and a real MCP client. `start_clarification` and `reply_to_research` return in under a second while the (deliberately slow) model works; `wait_for_research` returns the questions and then the report. It also checks the trace, evidence, statuses, the round limit and user isolation.
-- `npm run smoke` checks the auth flow end to end against a running backend (set `PORT` for a slot): over MCP (header, case-insensitive names, argument, header beats argument, no identity) and over the REST API (signed-out 401, bad usernames, login reaches the MCP user's account, the one-click link, redirects never leave the site, forged cookies, logout).
+- `npm run test:agent`: both paths through the backend's HTTP app and its worker, with a deliberately slow model. Interactive: the plugin's real `writing-chat` CLI starts and replies at once, `status --wait` returns the questions and then the report, and a second reply, another user and a finished run are refused. Autonomous: a real MCP client's `clarify_project` returns in under a second, the run completes with no further calls, and answers and `ask_user_agent` are refused. It also checks the trace, evidence, the round limit and the advisor.
+- `npm run smoke` checks the auth flow end to end against a running backend (set `PORT` for a slot): over MCP (header, case-insensitive names, argument, header beats argument, no identity) and over the REST API (signed-out 401, bad usernames, login reaches the MCP user's account, the one-click link, redirects never leave the site, the Research API, the CLI API's X-Username sign-in, forged cookies, logout).
 - `npm run seed:demo` adds a demo clarification for user `demo` and prints its sign-in link. It refuses non-loopback databases.
 
 ## MCP Inspector
@@ -240,7 +263,7 @@ src/
   server.ts           the backend: migrate, start the turn worker, serve
   worker.ts           claims and runs queued research turns
   config.ts           PORT, PUBLIC_URL, dashboard and evidence links
-  api/                Hono app: /health, /mcp, /api/v1 routes, session cookies
+  api/                Hono app: /health, /mcp, /api/v1 routes (cli.ts: the CLI's /api/v1/cli), session cookies
   mcp/                MCP server, its task-shaped tools, X-Username identity
   domain/             the domain layer: schema, client, migrations, users, clarifications, research, turns
   shared/             wire contracts (api.ts) and names (vocabulary.ts), shared with the frontend
@@ -249,7 +272,7 @@ web/                  the frontend: index.html, src/app.ts (bundled to dist/app.
 drizzle/              generated, committed migrations
 docker-compose.yml    local Postgres
 .claude-plugin/       marketplace.json
-plugin/               the Claude Code plugin: plugin.json, .mcp.json, skills/clarify, agents/clarifier.md, bin/writing-chat
+plugin/               the Claude Code plugin: plugin.json, skills/clarify, agents/clarifier.md, bin/writing-chat
 scripts/              tests, smoke test, demo seed, dev runner, db:reset
 ```
 
@@ -268,7 +291,6 @@ The manual **Release** workflow deploys them. `pdev-app.json` tells the host how
 - Real auth: usernames identify people but aren't verified, so the public `/mcp` endpoint is still effectively unauthenticated. Next: OAuth per the MCP authorization spec.
 - A run with a real model in production: the agent loop is tested with a scripted fake model; `npm run check:turn` times a real turn locally.
 - Research runs per field (the schema allows it).
-- MCP progress notifications while `wait_for_research` waits.
 
 ## Worktree slots
 
