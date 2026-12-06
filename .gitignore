@@ -22,3 +22,6 @@ data
 
 # Local Claude Code settings (plugin installs)
 .claude/settings.local.json
+
+# Dev-box reflection batches (scripts/reflect.ts): user content, never commit
+.reflect/

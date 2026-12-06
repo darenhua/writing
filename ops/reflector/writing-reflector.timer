@@ -1,0 +1,11 @@
+# Every 5 minutes after the previous cycle finished (cycles never overlap; run.sh also locks).
+[Unit]
+Description=writing reflector every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=5min
+Unit=writing-reflector.service
+
+[Install]
+WantedBy=timers.target

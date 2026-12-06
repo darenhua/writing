@@ -1,0 +1,21 @@
+# One reflector cycle: pull queued reflection batches and run /reflect on each.
+# Install (user scope; linger must be on):
+#   cp ops/reflector/writing-reflector.{service,timer} ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now writing-reflector.timer
+[Unit]
+Description=writing reflector: one reflection-batch cycle
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/code/writing-evals
+# WRITING_API_URL, INTERNAL_SERVICE_TOKEN (file mode 0600), optional REFLECTOR_ALERT_WEBHOOK,
+# REFLECT_MODEL, JEV_MODE / GOOGLE_VERTEX_* for the judge
+EnvironmentFile=%h/.config/writing-reflector/env
+# systemd's PATH is minimal: claude, node and npm must be findable
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/code/writing-evals/ops/reflector/run.sh
+# Up to a few batches × REFLECT_TIMEOUT_SEC (900) each
+TimeoutStartSec=3600
+# Non-zero exits (2 cycle failed, 3 auth: stopped + alerted, 4 config) show as failed units on purpose
+Nice=10

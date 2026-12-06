@@ -7,7 +7,7 @@
     "studio": "PORT=4113 mastra dev",
     "build": "npm run build:server && npm run build:web && npm run build:studio",
     "build:server": "esbuild src/server.ts --bundle --platform=node --format=esm --packages=external --sourcemap --outfile=dist/server.mjs",
-    "build:web": "esbuild web/src/app.ts --bundle --format=esm --minify --outfile=web/dist/app.js",
+    "build:web": "node scripts/build-web.mjs",
     "build:studio": "mastra build --studio",
     "start": "node --enable-source-maps dist/server.mjs",
     "start:web": "node web/serve.mjs",
@@ -22,7 +22,15 @@
     "smoke": "tsx scripts/smoke.ts",
     "seed:demo": "tsx --env-file-if-exists=.env scripts/seed-demo.ts",
     "check:model": "tsx --env-file=.env scripts/check-model.ts",
-    "check:turn": "tsx --env-file=.env scripts/check-turn.ts"
+    "check:turn": "tsx --env-file=.env scripts/check-turn.ts",
+    "test:jev": "tsx scripts/test-jev.ts",
+    "test:playbooks": "tsx --env-file-if-exists=.env scripts/test-playbooks.ts",
+    "test:signals": "tsx --env-file-if-exists=.env scripts/test-signals.ts",
+    "test:gate": "tsx scripts/test-gate.ts",
+    "eval": "tsx --env-file-if-exists=.env scripts/eval.ts",
+    "reflect": "tsx --env-file-if-exists=.env scripts/reflect.ts",
+    "demo:write": "tsx --env-file-if-exists=.env scripts/demo-write.ts",
+    "seed:showcase-sql": "tsx scripts/showcase-sql.ts"
   },
   "keywords": [],
   "author": "",
@@ -33,9 +41,11 @@
     "@hono/node-server": "^2.1.11",
     "@mastra/core": "^1.87.0",
     "@mastra/mcp": "^2.12.0",
+    "diff": "^8.0.4",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.23",
     "postgres": "^4.2.0",
+    "posthog-node": "^5.74.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

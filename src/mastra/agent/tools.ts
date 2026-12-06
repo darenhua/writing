@@ -1,6 +1,11 @@
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
 import { FIELDS, countRounds, findClarification, getResearch, getResearchLog, listClarifications, setResearchStatus, updateClarification } from '../../domain';
+import { findPinnedPlaybookVersionId } from '../../domain/generations';
+import { getEffectivePlaybook, getVersion } from '../../domain/playbooks';
+import type { EffectivePlaybook } from '../../shared/learning';
+import { writerMode } from '../../writer/draft';
+import { generateField } from '../../writer/generate';
 import { MAX_ADVISOR_CALLS, consultAdvisor } from './advisor';
 
 /** Rounds of questions before the agent must finish with what it has. */
@@ -10,7 +15,13 @@ export const MAX_ROUNDS = Number(process.env.MAX_RESEARCH_ROUNDS) || 6;
 // run they act on comes from the server-set request context, never from the
 // model's arguments, so the agent can't touch another user's rows.
 
-export const CTX = { userId: 'writing:userId', clarificationId: 'writing:clarificationId', researchId: 'writing:researchId' } as const;
+export const CTX = {
+  userId: 'writing:userId',
+  clarificationId: 'writing:clarificationId',
+  researchId: 'writing:researchId',
+  /** Promise<EffectivePlaybook>: the playbook the writer uses, pinned once and shared by parallel write_field calls. */
+  playbook: 'writing:playbook',
+} as const;
 
 function ids(context: any) {
   const rc = context?.requestContext;
@@ -45,11 +56,72 @@ export const writeField = createTool({
     why: z.string().describe('One line: which answers or quotes this is based on.'),
   }),
   execute: async ({ field, value }, context) => {
-    const { userId, clarificationId } = ids(context);
-    await updateClarification(userId, clarificationId, { [field]: value });
-    return { saved: field };
+    const { userId, clarificationId, researchId } = ids(context);
+    if (writerMode() === 'off') {
+      await updateClarification(userId, clarificationId, { [field]: value });
+      return { saved: field };
+    }
+    // The writer hill-climbs each sentence of the draft against the user's playbook (src/writer).
+    // Any failure or a blown WRITER_BUDGET_MS saves the clarifier's draft as written.
+    try {
+      const playbook = pinnedPlaybook(context, userId, researchId);
+      const evidence = await fieldEvidence(researchId, field);
+      const g = await generateField({ userId, clarificationId, researchId, field, draft: value, evidence, playbook: await playbook });
+      await updateClarification(userId, clarificationId, { [field]: g.prose });
+      // Numbers only: this goes into the trace and back to the model.
+      const mean = g.sentences.reduce((a, s) => a + s.score, 0) / Math.max(1, g.sentences.length);
+      return {
+        saved: field,
+        writer: {
+          generation_id: g.generation_id,
+          sentences: g.sentences.length,
+          iterations: g.sentences.reduce((a, s) => a + s.iterations.length, 0),
+          mean_score: Math.round(mean * 100) / 100,
+          flagged: g.sentences.filter((s) => s.flagged).length,
+          smoothed: g.smoothed,
+        },
+      };
+    } catch (err) {
+      await updateClarification(userId, clarificationId, { [field]: value });
+      return { saved: field, writer: { skipped: err instanceof Error && err.name === 'WriterTimeoutError' ? 'timeout' : 'error' } };
+    }
   },
 });
+
+/**
+ * The playbook for this research run, cached in the request context under CTX.playbook. The
+ * promise is stored before any await, so parallel write_field calls share one lookup (and
+ * can't race to create the user's first playbook version). The context lives for one turn, so
+ * across turns the version is pinned through the run's first generation.
+ */
+function pinnedPlaybook(context: any, userId: number, researchId: number): Promise<EffectivePlaybook> {
+  const rc = context?.requestContext;
+  const cached = rc?.get(CTX.playbook) as Promise<EffectivePlaybook> | undefined;
+  if (cached) return cached;
+  const p = (async (): Promise<EffectivePlaybook> => {
+    const versionId = await findPinnedPlaybookVersionId(userId, researchId);
+    if (versionId) {
+      const v = await getVersion(versionId);
+      return { user_id: userId, version_id: v.id, version: v.version, content: v.content };
+    }
+    return getEffectivePlaybook(userId);
+  })();
+  p.catch(() => rc?.delete?.(CTX.playbook)); // a failed lookup is retried by the next call
+  rc?.set(CTX.playbook, p);
+  return p;
+}
+
+/** Up to six of the run's evidence quotes, those under this field's events first. */
+async function fieldEvidence(researchId: number, field: string): Promise<string[]> {
+  const log = await getResearchLog(researchId);
+  if (!log) return [];
+  const fieldEvents = new Set(log.events.filter((e) => e.field === field).map((e) => e.id));
+  const quotes = [...new Set([
+    ...log.evidence.filter((e) => e.event_id != null && fieldEvents.has(e.event_id)).map((e) => e.content),
+    ...log.evidence.map((e) => e.content),
+  ])];
+  return quotes.slice(0, 6).map((q) => (q.length > 300 ? `${q.slice(0, 300)}…` : q));
+}
 
 export const setTitle = createTool({
   id: 'set_title',
