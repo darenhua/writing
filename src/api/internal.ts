@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { EVAL_SOURCES, PLAYBOOK_ROLES, PRINCIPLE_KINDS, type ReflectionResult, type ReflectionSnapshot } from '../shared/learning';
-import { applyReflectionResult, listQueuedBatches, markBatchRunning, pullSnapshot } from '../domain';
+import { applyReflectionResult, retestStory, listQueuedBatches, markBatchRunning, pullSnapshot } from '../domain';
 import { domainError, fail, readBody } from './learning';
 
 // /api/v1/internal/reflection: the dev-box reflector's side (scripts/reflect.ts).
@@ -118,7 +118,10 @@ export function internalRoutes() {
     const result = await readBody(c, ReflectionResultSchema);
     if (result instanceof Response) return result;
     if (result.batch_id !== Number(c.req.param('id'))) return fail(c, 400, 'batch_id in the body does not match the URL');
-    return c.json(await applyReflectionResult(result));
+    const applied = await applyReflectionResult(result);
+    // A merged learning job rewrites its story with the new playbook; the batch page shows the climbs.
+    if (applied.status === 'merged') void retestStory(result.batch_id).catch((err) => console.error('[jobs] rewrite failed:', err));
+    return c.json(applied);
   });
 
   // Without this, an unmatched path would fall through to v1's session check.

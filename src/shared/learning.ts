@@ -187,15 +187,15 @@ export type ReflectionResult = {
   rounds: { round: number; candidate: SuiteReport; baseline: SuiteReport }[];
 };
 
-// ---- RL loop view ---------------------------------------------------------------------
+// ---- Evals page loop view ---------------------------------------------------------------------
 
 /** The stages of the loop drawn on /evals. Each is clickable and opens a table of its rows. */
 export const LOOP_STAGES = [
-  { key: 'policy', label: 'Playbook (policy)', table: 'playbook_versions' },
-  { key: 'rollout', label: 'Writer rollouts', table: 'generations' },
-  { key: 'reward', label: 'Jev reward', table: 'judgements' },
-  { key: 'feedback', label: 'User diffs', table: 'edits' },
-  { key: 'update', label: 'Reflector', table: 'reflection_batches' },
+  { key: 'policy', label: 'Playbook', table: 'playbook_versions' },
+  { key: 'rollout', label: 'Drafts', table: 'generations' },
+  { key: 'reward', label: 'Jev scores', table: 'judgements' },
+  { key: 'feedback', label: 'Your edits', table: 'edits' },
+  { key: 'update', label: 'Reflection', table: 'reflection_batches' },
   { key: 'gate', label: 'Unit evals', table: 'unit_evals' },
 ] as const;
 export type LoopStageKey = (typeof LOOP_STAGES)[number]['key'];

@@ -1,0 +1,2 @@
+ALTER TABLE "reflection_batches" ADD COLUMN "clarification_id" integer;--> statement-breakpoint
+ALTER TABLE "reflection_batches" ADD CONSTRAINT "reflection_batches_clarification_id_clarifications_id_fk" FOREIGN KEY ("clarification_id") REFERENCES "public"."clarifications"("id") ON DELETE set null ON UPDATE no action;

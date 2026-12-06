@@ -3,6 +3,7 @@
 //   2. judgePair: P(preferred beats rejected) and the threshold.
 //   3. FakeJev learns from examples: adding the user's edit as an example flips the unit
 //      eval built from that edit, and banned words are learned from removed words.
+//   4. mirrors_user_terms rewards evidence-term coverage and a kept figure, not shortness.
 // Usage: npm run test:jev
 //        npm run test:jev -- --live   (one real call through getJev(), e.g. JEV_MODE=llm)
 import assert from 'node:assert/strict';
@@ -100,6 +101,17 @@ if (process.argv.includes('--live')) {
   const p0 = jev.probability(banned, text, '');
   const p1 = jev.probability({ ...banned, examples: [{ before: 'We streamline intake.', after: 'We speed up intake.' }] }, text, '');
   assert.ok(p0 > 0.9 && p1 < 0.1, `"streamline" becomes banned after the user removed it (${p0} -> ${p1})`);
+}
+
+// 4. mirrors_user_terms: coverage of the evidence terms, plus a bonus for keeping a figure
+{
+  const jev = new FakeJev();
+  const ctx = 'Question: q\nThis sentence says: it is slow\nEvidence (the user\'s own words):\n> it takes me 1–2 hours of phone calls to fill one night shift';
+  const m = pref('mirrors_user_terms');
+  const concise = jev.probability(m, 'It is slow.', ctx);
+  const words = jev.probability(m, 'Filling one night shift takes hours of phone calls.', ctx);
+  const figure = jev.probability(m, 'Filling one night shift takes 1-2 hours of phone calls.', ctx);
+  assert.ok(concise < words && words < figure, `evidence terms, then a kept figure, raise mirrors (${concise} < ${words} < ${figure})`);
 }
 
 console.log('test-jev: all passed');

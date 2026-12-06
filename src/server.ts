@@ -1,7 +1,7 @@
 import { serve } from '@hono/node-server';
 import { createApp } from './api/app';
 import { PORT } from './config';
-import { closeDatabase, ready } from './domain';
+import { closeDatabase, ready, startDueJobs } from './domain';
 import { runTurn } from './mastra/agent/run';
 import { startTurnWorker } from './worker';
 
@@ -18,6 +18,11 @@ try {
 }
 
 const worker = startTurnWorker({ run: ({ research, userId }) => runTurn(userId, research) });
+// Learning jobs start by themselves when their countdown runs out (REFLECT_AUTO_JOBS=off disables).
+const jobsTimer =
+  process.env.REFLECT_AUTO_JOBS === 'off'
+    ? undefined
+    : setInterval(() => void startDueJobs().catch((err) => console.error('[jobs] auto-start:', err)), 15_000);
 const host = process.env.HOST || '127.0.0.1';
 const server = serve({ fetch: createApp().fetch, port: PORT, hostname: host }, (info) =>
   console.log(`writing backend on http://${host}:${info.port} (MCP /mcp, REST /api/v1, worker ${worker.id})`),
@@ -29,6 +34,7 @@ async function shutdown(signal: string) {
   stopping = true;
   console.log(`${signal}: stopping`);
   server.close();
+  if (jobsTimer) clearInterval(jobsTimer);
   await worker.stop();
   await closeDatabase();
   process.exit(0);

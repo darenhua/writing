@@ -202,6 +202,8 @@ export const reflectionBatches = pgTable(
     base_version_id: integer()
       .notNull()
       .references(() => playbookVersions.id),
+    /** Set when the batch is a learning job for one story: it claimed only that story's signals. */
+    clarification_id: integer().references(() => clarifications.id, { onDelete: 'set null' }),
     requested_at: ts('requested_at').notNull().defaultNow(),
     pulled_at: ts('pulled_at'),
     finished_at: ts('finished_at'),

@@ -11,7 +11,7 @@ import { smooth } from './smooth';
 import { writeSentence, type DraftFn, type JudgeCall } from './write-sentence';
 
 // One field through the writer: plan the clarifier's draft into sentence slots,
-// hill-climb every slot in parallel (WRITER_CONCURRENCY at a time), build the
+// hill-climb every slot in parallel (WRITER_CONCURRENCY at a time, process-wide), build the
 // bullet tree, smooth it, then persist every variant and judgement and emit the
 // PostHog events. The whole thing runs inside WRITER_BUDGET_MS: no iteration
 // starts after 60% of it, and past the budget generateField throws
@@ -26,24 +26,27 @@ const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v
 export const writerBudgetMs = () => num(process.env.WRITER_BUDGET_MS, 45_000);
 export const writerConcurrency = () => num(process.env.WRITER_CONCURRENCY, 3);
 
-/** Runs fn over items with at most `limit` in flight; results keep the input order. */
-export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i]);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return out;
+/**
+ * At most WRITER_CONCURRENCY slot climbs in flight across the whole process: the clarifier
+ * fires several write_field calls at once, and they share one model tier.
+ */
+let inFlight = 0;
+const waiting: (() => void)[] = [];
+async function withSlot<R>(fn: () => Promise<R>): Promise<R> {
+  if (inFlight >= writerConcurrency()) await new Promise<void>((resolve) => waiting.push(resolve));
+  inFlight++;
+  try {
+    return await fn();
+  } finally {
+    inFlight--;
+    waiting.shift()?.();
+  }
 }
 
 export type ClimbedField = {
   question: string;
   layout: FieldLayout;
-  slots: { slot_index: number; question: string; point: string }[];
+  slots: { slot_index: number; question: string; point: string; evidence: string[] }[];
   sentences: SentenceResult[];
   bullets: GenerationResult['bullets'];
   prose: string;
@@ -60,7 +63,6 @@ export async function climbField(args: {
   jev?: JevClient;
   drafter?: DraftFn;
   budgetMs?: number;
-  concurrency?: number;
 }): Promise<ClimbedField> {
   const jev = args.jev ?? getJev();
   const drafter = args.drafter ?? getDrafter();
@@ -69,8 +71,10 @@ export async function climbField(args: {
   const plan = planField(args.field, args.draft, args.evidence);
   const calls: JudgeCall[] = [];
 
-  const sentences = await mapLimit(plan.slots, args.concurrency ?? writerConcurrency(), (slot) =>
-    writeSentence(slot, args.playbook, { jev, draft: drafter, deadline: t0 + budget * 0.6, onJudged: (c) => calls.push(c) }),
+  const sentences = await Promise.all(
+    plan.slots.map((slot) =>
+      withSlot(() => writeSentence(slot, args.playbook, { jev, draft: drafter, deadline: t0 + budget * 0.6, onJudged: (c) => calls.push(c) })),
+    ),
   );
   const bullets: GenerationResult['bullets'] = [
     { question: plan.question, points: plan.slots.map((s, i) => ({ point: s.point, sentence: sentences[i].text })) },
@@ -80,7 +84,7 @@ export async function climbField(args: {
   return {
     question: plan.question,
     layout: plan.layout,
-    slots: plan.slots.map((s) => ({ slot_index: s.slot_index, question: s.question, point: s.point })),
+    slots: plan.slots.map((s) => ({ slot_index: s.slot_index, question: s.question, point: s.point, evidence: s.evidence })),
     sentences,
     bullets,
     prose,
@@ -102,10 +106,13 @@ export async function generateField(args: {
   budgetMs?: number;
 }): Promise<GenerationResult> {
   const budget = args.budgetMs ?? writerBudgetMs();
+  // Exactly one of these wins: the timer (the caller saves the raw draft) or the save.
   let timedOut = false;
+  let saving = false;
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
+      if (saving) return; // the save started in time; let it finish
       timedOut = true;
       reject(new WriterTimeoutError(`The writer ran past its ${budget} ms budget.`));
     }, budget);
@@ -116,6 +123,7 @@ export async function generateField(args: {
     const climbed = await climbField({ field: args.field, draft: args.draft, evidence: args.evidence, playbook, budgetMs: budget });
     // A climb that finished after the budget must not save or track: the raw draft was saved instead.
     if (timedOut) throw new WriterTimeoutError('late');
+    saving = true;
     const generationId = await saveGeneration({
       userId: args.userId,
       clarificationId: args.clarificationId,

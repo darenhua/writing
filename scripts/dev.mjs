@@ -12,7 +12,7 @@ env.PUBLIC_URL ??= `http://127.0.0.1:${web}`;
 
 const procs = [
   ['api', 'npx', ['tsx', 'watch', '--clear-screen=false', '--env-file-if-exists=.env', 'src/server.ts'], env],
-  ['web', 'npx', ['esbuild', 'web/src/app.ts', '--bundle', '--format=esm', '--sourcemap', '--outfile=web/dist/app.js', '--watch=forever', '--log-level=warning'], env],
+  ['web', 'node', ['scripts/build-web.mjs', '--watch'], env],
   ['web', 'node', ['web/serve.mjs'], { ...env, PORT: String(web), API_ORIGIN: `http://127.0.0.1:${api}` }],
 ].map(([name, cmd, args, e]) => {
   const p = spawn(cmd, args, { env: e, stdio: ['ignore', 'pipe', 'pipe'] });

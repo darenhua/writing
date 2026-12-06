@@ -5,3 +5,4 @@
 - Prod schema changes ship only as migrations: edit `src/domain/db/schema.ts`, `npm run db:generate`, read and commit the SQL. Release applies them on boot.
 - Never run `seed:demo`, `db:reset` or the tests against a non-loopback URL.
 - Prod is read-only inspection only: `pdev db tunnel`, then `pdev db url writing --tunnel`.
+- Web UI uses ui-sdk web components: read AGENTS.md (ui-sdk section) before changing web/.

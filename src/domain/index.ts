@@ -12,3 +12,4 @@ export * from './loop-view';
 export * from './generations';
 export { dataDir } from './data-dir';
 export { closeDatabase, ready } from './db/client';
+export * from './jobs';

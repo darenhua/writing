@@ -1,3 +1,4 @@
+import { batchStoryScope } from './jobs';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { inTransaction, ready, type Executor, type Tx } from './db/client';
 import {
@@ -381,9 +382,10 @@ export async function getBatchDetail(userId: number | null, batchId: number): Pr
     .where(userId == null ? eq(reflectionBatches.id, batchId) : and(eq(reflectionBatches.id, batchId), eq(reflectionBatches.user_id, userId)));
   if (!batch) return null;
 
-  const [infs, newEvals, runs, [proposal], [baseV], [mergedV]] = await Promise.all([
+  const [infs, newEvals, revised, runs, [proposal], [baseV], [mergedV]] = await Promise.all([
     db.select().from(inferences).where(eq(inferences.batch_id, batchId)).orderBy(asc(inferences.id)),
     db.select().from(unitEvals).where(eq(unitEvals.created_in_batch_id, batchId)).orderBy(asc(unitEvals.id)),
+    db.select().from(unitEvals).where(eq(unitEvals.revised_in_batch_id, batchId)).orderBy(asc(unitEvals.id)),
     db.select().from(evalRuns).where(eq(evalRuns.batch_id, batchId)).orderBy(asc(evalRuns.round), asc(evalRuns.id)),
     db.select().from(playbookProposals).where(eq(playbookProposals.batch_id, batchId)),
     db.select({ version: playbookVersions.version }).from(playbookVersions).where(eq(playbookVersions.id, batch.base_version_id)),
@@ -411,7 +413,9 @@ export async function getBatchDetail(userId: number | null, batchId: number): Pr
     if (batch.status !== 'merged' && gate.merge) gate = { ...gate, merge: false, reasons: [...gate.reasons, 'not merged: the reflector abandoned or the active version moved'] };
   }
 
+  const scope = await batchStoryScope(batch.user_id, batch);
   return {
+    ...scope,
     batch_id: batch.id,
     status: batch.status,
     requested_at: batch.requested_at,
@@ -431,6 +435,7 @@ export async function getBatchDetail(userId: number | null, batchId: number): Pr
       confidence: i.confidence,
     })),
     new_evals: newEvals.map((e) => ({ id: e.id, principle_key: e.principle_key, spec: e.spec })),
+    revised_evals: revised.map((e) => ({ id: e.id, principle_key: e.principle_key, status: e.status, reason: e.status_reason, spec: e.spec })),
     rounds: runs.map((r) => ({ round: r.round, pass_rate: r.pass_rate, baseline_pass_rate: r.baseline_pass_rate ?? 0, by_principle: r.by_principle })),
     proposal: proposal ? { diff_md: proposal.diff_md, rationale: proposal.rationale, status: proposal.status } : null,
     gate,

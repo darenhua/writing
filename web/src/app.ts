@@ -2,7 +2,9 @@ import type { ClarificationDetail, Evidence, ResearchEvent, ResearchRun, User } 
 import { FIELDS, FIELD_LABELS, type Field } from '../../src/shared/vocabulary';
 import { mountEditor } from './editor';
 import { core, dataMode, learning, Unauthorized } from './learning/data';
-import { mountEvalsPage } from './loop/index';
+import { mountBatchPage, mountEvalsPage } from './loop/index';
+import '@ui-sdk/web/button';
+import '@ui-sdk/web/separator';
 
 // The user dashboard: plain HTML, no colors, rendered in the browser from the
 // REST API (/api/v1) through learning/data.ts, which falls back to per-user
@@ -24,6 +26,53 @@ const isField = (v: unknown): v is Field => typeof v === 'string' && (FIELDS as 
 
 type Section = 'stories' | 'research' | 'evals' | null;
 
+const svg = (d: string) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICONS = {
+  stories: svg('<path d="M5 4h10l4 4v12H5z"/><path d="M15 4v4h4M8 12h8M8 16h6"/>'),
+  research: svg('<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>'),
+  evals: svg('<path d="M4 19V5M4 19h16"/><path d="m7 15 4-4 3 3 5-6"/>'),
+  empty: svg('<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16"/>'),
+};
+
+/** Status text maps to a tone; unknown statuses stay neutral. */
+function pill(status: string) {
+  const s = status.toLowerCase();
+  const tone = /(done|complete|ready|final|ok|pass|ship)/.test(s)
+    ? 'ok'
+    : /(run|active|progress|open|live|pending|draft)/.test(s)
+      ? 'live'
+      : /(wait|block|paused|stale)/.test(s)
+        ? 'warn'
+        : /(fail|error|cancel|reject)/.test(s)
+          ? 'bad'
+          : 'idle';
+  return `<span class="pill" data-tone="${tone}">${esc(status.replace(/_/g, ' '))}</span>`;
+}
+
+function emptyState(title: string, hint = '') {
+  return `<div class="card empty"><div class="empty-icon">${ICONS.empty}</div><strong>${esc(title)}</strong>${hint ? `<p>${hint}</p>` : ''}</div>`;
+}
+
+const loadingState = (label = 'Loading') =>
+  `<div class="loading" role="status"><span class="sr-only">${esc(label)}</span><div class="skel w80"></div><div class="skel w60"></div><div class="skel block"></div></div>`;
+
+/** Page header: optional breadcrumb trail (pairs of [href, label]; the last is the current page), title, subtitle html. */
+function pageHead(title: string, opts: { crumbs?: [string, string][]; sub?: string; meta?: string } = {}) {
+  const crumbs = opts.crumbs?.length
+    ? `<nav class="crumbs" aria-label="Breadcrumb">${opts.crumbs
+        .map(([href, label], i, all) =>
+          i === all.length - 1 ? `<span aria-current="page">${esc(label)}</span>` : `<a href="${keepQ(href)}">${esc(label)}</a><span class="sep" aria-hidden="true">/</span>`,
+        )
+        .join('')}</nav>`
+    : '';
+  return `<header class="page-head">${crumbs}<h1>${esc(title)}</h1>${opts.sub ? `<p class="page-sub">${opts.sub}</p>` : ''}${
+    opts.meta ? `<div class="meta">${opts.meta}</div>` : ''
+  }</header>`;
+}
+
+const dataTable = (head: string, rows: string) => `<div class="card table-wrap"><table class="data"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+
 /** Keeps ?data= and ?user= on internal links, so a fixtures demo stays one. */
 function keepQ(path: string): string {
   const q = new URLSearchParams(location.search);
@@ -33,23 +82,33 @@ function keepQ(path: string): string {
 }
 
 /** Renders a page inside the sidebar layout. Signed out, the sidebar offers Log in. */
-function render(title: string, body: string, opts: { user?: User | null; section?: Section } = {}) {
+function render(title: string, body: string, opts: { user?: User | null; section?: Section; wide?: boolean } = {}) {
   document.title = title;
-  const link = (href: string, label: string, s: Section) => `<a href="${keepQ(href)}"${opts.section === s ? ' class="on"' : ''}>${label}</a>`;
+  const link = (href: string, label: string, s: Exclude<Section, null>) =>
+    `<li><a href="${keepQ(href)}"${opts.section === s ? ' aria-current="page"' : ''}>${ICONS[s]}<span>${label}</span></a></li>`;
   const next = encodeURIComponent(location.pathname + location.search);
   const account = opts.user
-    ? `<div class="who">${esc(opts.user.username)}</div><button id="logout">Log out</button>`
-    : `<a class="login" href="/login?next=${next}">Log in</a>`;
-  const badge = dataMode() === 'fixtures' ? '<div class="badge" title="No backend route: per-user dummy data">data: fixtures</div>' : '';
-  app.innerHTML = `<div class="layout"><nav>${link('/stories', 'Stories', 'stories')}${link('/research', 'Research', 'research')}${link(
-    '/evals',
-    'Evals',
-    'evals',
-  )}${account}${badge}</nav>
-    <main>${body}</main></div>`;
-  document.getElementById('logout')?.addEventListener('click', async () => {
-    await core.logout();
-    location.href = '/login';
+    ? `<div class="account"><span class="avatar" aria-hidden="true">${esc(opts.user.username.slice(0, 1))}</span>
+        <span class="who" title="${esc(opts.user.username)}">${esc(opts.user.username)}</span>
+        <ui-button pending-announcement="Logging out"><button class="btn" id="logout">Log out</button></ui-button></div>`
+    : `<a class="btn primary block" href="/login?next=${next}">Log in</a>`;
+  app.innerHTML = `<div class="layout">
+    <aside class="sidebar">
+      <a class="brand" href="${keepQ('/stories')}"><span class="brand-mark" aria-hidden="true">W</span>Writing</a>
+      <nav aria-label="Main"><div class="nav-label" aria-hidden="true">Workspace</div><ul class="nav">${link('/stories', 'Stories', 'stories')}${link(
+        '/research',
+        'Research',
+        'research',
+      )}${link('/evals', 'Evals', 'evals')}</ul></nav>
+      <div class="sidebar-foot"><ui-separator></ui-separator>${account}</div>
+    </aside>
+    <main${opts.wide ? ' class="wide"' : ''}><div class="page">${body}</div></main></div>`;
+  app.querySelector('ui-button')?.addEventListener('action', (e) => {
+    (e as CustomEvent<{ waitUntil(p: Promise<unknown>): void }>).detail.waitUntil(
+      core.logout().then(() => {
+        location.href = '/login';
+      }),
+    );
   });
 }
 
@@ -62,10 +121,15 @@ function safeNext(next: string | null) {
 /** Just one input: type a username and press Enter. */
 function loginPage(next: string, error = '', username = '') {
   document.title = 'Log in · Writing';
-  app.innerHTML = `<div class="login-page"><form id="login">
-      <input type="text" name="username" value="${esc(username)}" placeholder="username" aria-label="Username"
-        autofocus required pattern="[A-Za-z0-9_\\-]{2,32}" autocomplete="username">
-    </form>${error ? `<p>${esc(error)}</p>` : ''}</div>`;
+  app.innerHTML = `<div class="login-page"><div class="card login-card">
+      <div class="brand"><span class="brand-mark" aria-hidden="true">W</span>Writing</div>
+      <h1>Log in</h1><p class="page-sub">Type your username and press Enter.</p>
+      <form id="login">
+        <label for="login-username">Username</label>
+        <input id="login-username" type="text" name="username" value="${esc(username)}" placeholder="e.g. daren"
+          autofocus required pattern="[A-Za-z0-9_\\-]{2,32}" autocomplete="username"${error ? ' aria-describedby="login-error" aria-invalid="true"' : ''}>
+        <button class="btn primary block" type="submit">Continue</button>
+      </form>${error ? `<p class="error" id="login-error" role="alert">${esc(error)}</p>` : ''}</div></div>`;
   document.getElementById('login')!.addEventListener('submit', async (e) => {
     e.preventDefault();
     const username = String(new FormData(e.target as HTMLFormElement).get('username') ?? '').trim();
@@ -86,17 +150,17 @@ async function storiesPage() {
   const runCount = (id: number) => runs.filter((r) => r.clarification_id === id).length;
   const rows = clarifications
     .map(
-      (c) => `<tr><td><a href="${keepQ(`/stories/${c.id}`)}">${esc(c.title)}</a></td><td>${esc(c.status)}</td>
-        <td>${runCount(c.id)}</td><td>${when(c.updated_at)}</td></tr>`,
+      (c) => `<tr><td class="title"><a href="${keepQ(`/stories/${c.id}`)}">${esc(c.title)}</a></td><td>${pill(c.status)}</td>
+        <td class="num">${runCount(c.id)}</td><td class="when">${when(c.updated_at)}</td></tr>`,
     )
     .join('');
   render(
     'Stories · Writing',
-    `<h1>Stories</h1>
+    `${pageHead('Stories', { sub: 'Each story is a project clarified with Claude: its fields, the report it produced, and the research behind it.' })}
      ${
        clarifications.length
-         ? `<table><tr><th>Story</th><th>Status</th><th>Research runs</th><th>Updated</th></tr>${rows}</table>`
-         : `<p>No stories yet. In Claude Code, run <code>/writing:clarify</code> in a conversation about your project.</p>`
+         ? dataTable('<th>Story</th><th>Status</th><th class="num">Research runs</th><th>Updated</th>', rows)
+         : emptyState('No stories yet', 'In Claude Code, run <code>/writing:clarify</code> in a conversation about your project.')
      }`,
     { user, section: 'stories' },
   );
@@ -114,23 +178,27 @@ async function storyPage(id: number) {
   ).join('');
   const runRows = runs
     .map(
-      (r) => `<tr><td><a href="/research/${r.id}">Run ${r.id}</a></td>
-        <td>${r.field ? FIELD_LABELS[r.field] : 'All fields'}</td><td>${esc(r.mode)}</td><td>${esc(r.status)}</td>
-        <td>${r.events.length}</td><td>${when(r.created_at)}</td></tr>`,
+      (r) => `<tr><td class="title"><a href="/research/${r.id}">Run ${r.id}</a></td>
+        <td>${r.field ? FIELD_LABELS[r.field] : 'All fields'}</td><td>${esc(r.mode)}</td><td>${pill(r.status)}</td>
+        <td class="num">${r.events.length}</td><td class="when">${when(r.created_at)}</td></tr>`,
     )
     .join('');
   render(
     `${c.title} · Stories`,
-    `<p class="small"><a href="/stories">Stories</a> / ${esc(c.title)}</p>
-     <h1>${esc(c.title)}</h1>
-     <p class="small">Status: ${esc(c.status)}. Created ${when(c.created_at)}.</p>
+    `${pageHead(c.title, {
+       crumbs: [
+         ['/stories', 'Stories'],
+         ['', c.title],
+       ],
+       meta: `${pill(c.status)}<span>Created ${when(c.created_at)}</span><span>${runs.length} research run${runs.length === 1 ? '' : 's'}</span>`,
+     })}
      <div id="editor"><table>${rows}</table></div>
-     ${c.report ? `<h2>Report as presented</h2>${renderMarkdown(c.report)}` : ''}
+     ${c.report ? `<h2>Report as presented</h2><div class="card report prose">${renderMarkdown(c.report)}</div>` : ''}
      <h2>Research</h2>
      ${
        runs.length
-         ? `<table><tr><th>Run</th><th>Covers</th><th>Mode</th><th>Status</th><th>Log entries</th><th>Started</th></tr>${runRows}</table>`
-         : '<p>No research yet.</p>'
+         ? dataTable('<th>Run</th><th>Covers</th><th>Mode</th><th>Status</th><th class="num">Log entries</th><th>Started</th>', runRows)
+         : emptyState('No research yet', 'Research runs for this story will show up here.')
      }`,
     { user, section: 'stories' },
   );
@@ -144,8 +212,15 @@ async function storyPage(id: number) {
 
 async function evalsPage() {
   const { user } = await core.me();
-  render('Evals · Writing', '<div id="evals"><p>Loading…</p></div>', { user, section: 'evals' });
+  render('Evals · Writing', `<div id="evals">${loadingState('Loading evals')}</div>`, { user, section: 'evals', wide: true });
   mountEvalsPage(document.getElementById('evals')!, learning);
+}
+
+/** /evals/<batch_id>: one learning job's batch and the story it rewrote. */
+async function batchPage(id: number) {
+  const { user } = await core.me();
+  render(`Batch ${id} · Evals · Writing`, `<div id="evals">${loadingState('Loading batch')}</div>`, { user, section: 'evals', wide: true });
+  mountBatchPage(document.getElementById('evals')!, learning, id);
 }
 
 // ---------- markdown (for the report) ----------
@@ -220,19 +295,22 @@ async function researchListPage() {
   const { runs } = await core.research();
   const rows = runs
     .map(
-      (r) => `<tr><td><a href="/research/${r.id}">Run ${r.id}</a></td>
+      (r) => `<tr><td class="title"><a href="/research/${r.id}">Run ${r.id}</a></td>
         <td><a href="/stories/${r.clarification_id}">${esc(r.story_title)}</a></td>
-        <td>${r.field ? FIELD_LABELS[r.field] : 'All fields'}</td><td>${esc(r.mode)}</td><td>${esc(r.status)}</td>
-        <td>${r.rounds}</td><td>${r.evidence}</td><td>${when(r.created_at)}</td></tr>`,
+        <td>${r.field ? FIELD_LABELS[r.field] : 'All fields'}</td><td>${esc(r.mode)}</td><td>${pill(r.status)}</td>
+        <td class="num">${r.rounds}</td><td class="num">${r.evidence}</td><td class="when">${when(r.created_at)}</td></tr>`,
     )
     .join('');
   render(
     'Research · Writing',
-    `<h1>Research</h1>
+    `${pageHead('Research', { sub: 'Runs where the research agent interviewed your Claude to establish a story\'s fields, with the quotes it found.' })}
      ${
        runs.length
-         ? `<table><tr><th>Run</th><th>Story</th><th>Covers</th><th>Mode</th><th>Status</th><th>Rounds</th><th>Quotes</th><th>Started</th></tr>${rows}</table>`
-         : '<p>No research yet.</p>'
+         ? dataTable(
+             '<th>Run</th><th>Story</th><th>Covers</th><th>Mode</th><th>Status</th><th class="num">Rounds</th><th class="num">Quotes</th><th>Started</th>',
+             rows,
+           )
+         : emptyState('No research yet', 'Research runs start from a story. Open one and ask why a field says what it does.')
      }`,
     { user, section: 'research' },
   );
@@ -292,15 +370,20 @@ async function researchPage(id: number, filter: Field | null) {
   const unattached = run.evidence.filter((e) => e.event_id === null);
   render(
     `Run ${run.id} · Research`,
-    `<p class="small"><a href="/research">Research</a> / Run ${run.id}</p>
-     <h1>Run ${run.id}</h1>
-     <p class="small">For <a href="/stories/${story.id}">${esc(story.title)}</a> · ${run.field ? FIELD_LABELS[run.field] : 'all fields'} ·
-       ${esc(run.mode)} · ${esc(run.status)} · started ${when(run.created_at)}</p>
-     <p class="small">Field: ${[
-       `<a href="/research/${run.id}">${filter ? 'All' : '<b>All</b>'}</a>`,
-       ...FIELDS.map((f) => `<a href="/research/${run.id}?field=${f}">${filter === f ? `<b>${FIELD_LABELS[f]}</b>` : FIELD_LABELS[f]}</a>`),
-     ].join(' · ')}</p>
-     <div class="chat">${events.map((e) => chatItem(e, run, results)).join('') || '<p>Nothing logged for this field.</p>'}</div>
+    `${pageHead(`Run ${run.id}`, {
+       crumbs: [
+         ['/research', 'Research'],
+         ['', `Run ${run.id}`],
+       ],
+       meta: `${pill(run.status)}<span>For <a href="/stories/${story.id}">${esc(story.title)}</a></span><span>${
+         run.field ? FIELD_LABELS[run.field] : 'All fields'
+       }</span><span>${esc(run.mode)}</span><span>Started ${when(run.created_at)}</span>`,
+     })}
+     <nav class="chips" aria-label="Filter by field">${[
+       `<a href="/research/${run.id}"${filter ? '' : ' aria-current="true"'}>All</a>`,
+       ...FIELDS.map((f) => `<a href="/research/${run.id}?field=${f}"${filter === f ? ' aria-current="true"' : ''}>${FIELD_LABELS[f]}</a>`),
+     ].join('')}</nav>
+     <div class="chat">${events.map((e) => chatItem(e, run, results)).join('') || emptyState('Nothing logged for this field')}</div>
      ${!filter && unattached.length ? `<h2>Quotes not attached to an answer</h2>${unattached.map(quote).join('')}` : ''}`,
     { user, section: 'research' },
   );
@@ -319,6 +402,8 @@ async function route() {
     if (path === '/login') return loginPage(safeNext(query.get('next')));
     if (path === '/stories') return await storiesPage();
     if (path === '/research') return await researchListPage();
+    const batch = /^\/(?:dashboard\/)?evals\/(\d+)$/.exec(path);
+    if (batch) return await batchPage(Number(batch[1]));
     if (/^\/(dashboard\/)?evals(\/.*)?$/.test(path)) return await evalsPage();
     const story = /^\/stories\/(\d+)$/.exec(path);
     if (story) return await storyPage(Number(story[1]));
@@ -327,14 +412,16 @@ async function route() {
       const field = query.get('field');
       return await researchPage(Number(run[1]), isField(field) ? field : null);
     }
-    render('Not found · Writing', '<h1>Not found</h1><p><a href="/stories">Stories</a></p>');
+    render('Not found · Writing', `${pageHead('Not found')}${emptyState('This page does not exist', `<a href="${keepQ('/stories')}">Back to Stories</a>`)}`);
   } catch (err) {
     if (err instanceof Unauthorized) {
       location.href = `/login?next=${encodeURIComponent(safeNext(location.pathname + location.search))}`;
       return;
     }
-    render('Error · Writing', `<h1>Something went wrong</h1><p>${esc(err instanceof Error ? err.message : err)}</p>
-      <p><a href="/stories">Stories</a></p>`);
+    render(
+      'Error · Writing',
+      `${pageHead('Something went wrong')}${emptyState(err instanceof Error ? err.message : String(err), `<a href="${keepQ('/stories')}">Back to Stories</a>`)}`,
+    );
   }
 }
 

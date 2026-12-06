@@ -59,6 +59,15 @@ const PLAIN: [string, string][] = [
   ['additional', 'more'],
   ['numerous', 'many'],
   ['functionality', 'features'],
+  ['considerable', 'large'],
+  ['frequently', 'often'],
+  ['subsequently', 'then'],
+  ['automatically', 'by itself'],
+  ['responsible for', 'in charge of'],
+  ['typically', 'usually'],
+  ['medical-surgical', 'med-surg'],
+  ['short-staffed', 'short'],
+  ['broadcast', 'blast'],
   ['information', 'facts'],
   ['understanding', 'grasp'],
   ['communicate', 'say'],
@@ -73,7 +82,10 @@ const WORDY: [RegExp, string][] = [
   [/\bat this point in time\b/gi, 'now'],
   [/\bdue to the fact that\b/gi, 'because'],
   [/\bthat have been\b/gi, 'that were'],
-  [/\b(really|basically|essentially|actually|very|just) /gi, ''],
+  [/\ba considerable amount of time\b/gi, 'hours'],
+  [/\bthat is sent out to\b/gi, 'to'],
+  [/\bwho is qualified for\b/gi, 'qualified for'],
+  [/\b(really|basically|essentially|actually|very|just|typically|subsequently) /gi, ''],
   [/,? which is (really )?important/gi, ''],
 ];
 const FILLERS = ['In essence, ', 'In short, ', 'Basically, ', 'At the end of the day, '];
@@ -131,28 +143,62 @@ const fix = (key: string, t: string) => tidy((FIXES[key] ?? compress)(t));
 const pick = <T,>(xs: T[], seed: number) => xs[seed % xs.length];
 const seedOf = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 
+/** concise: the point with qualifiers cut ("which …" clauses, "The solution is", wordy phrases). */
+const concise = (t: string) =>
+  compress(
+    stripDot(t)
+      .replace(/^(the (solution|problem|objective|goal|idea) is (essentially |basically |to )?)/i, '')
+      .replace(/,\s*which\b.*$/i, ''),
+  );
+
+/**
+ * concrete: a part of an evidence quote the point leaves out, preferring one with a figure,
+ * then one that shares words with the point. Sibling slots rotate through the candidates
+ * so one field doesn't repeat the same detail.
+ */
+function concreteDetail(point: string, evidence: string[], slotIndex: number): string | null {
+  const words = (t: string) => t.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const have = new Set(words(point));
+  const parts = [...new Set(evidence
+    .flatMap((q) => q.split(/[,;:]|\s+(?:and|but|so)\s+|\s[–-]\s/))
+    .map((p) => p.trim().replace(/^(i'm|i am|we're|we are|i|we|my|our)\s+/i, ''))
+    .filter((p) => p.split(/\s+/).length >= 2 && words(p).some((w) => !have.has(w) && w.length > 1)))];
+  const specific = (p: string) => (/\d/.test(p) ? 2 : /\b(every|each|all|never|always|within|hours?|minutes?)\b/i.test(p) ? 1 : 0);
+  const overlap = (p: string) => words(p).filter((w) => have.has(w) && w.length > 3).length;
+  const ranked = parts.filter((p) => specific(p) > 0).sort((a, b) => specific(b) - specific(a) || overlap(b) - overlap(a));
+  return ranked.length ? ranked[slotIndex % ranked.length] : null;
+}
+
+const baseAngle = (angle: string | undefined) => (angle ?? '').split(' · ')[0] || 'draft';
+
 export const fakeDraft: DraftFn = async ({ slot, best, n }) => {
   const point = stripDot(slot.point.trim());
   const seed = seedOf(point);
   if (!best) {
-    // Three angles on the clarifier's point (writeSentence adds the point itself as "draft"):
-    // a padded one Jev must reject, and two that each fix one kind of problem.
+    // Rough angles on the clarifier's point (writeSentence adds the point itself in
+    // iteration 2). The padded one always carries a banned word: a visible reject. Two
+    // carry taste — concise (qualifiers cut) and concrete (adds a figure from the
+    // evidence) — so users whose playbooks weigh brevity vs. mirroring end on different
+    // sentences. All of them open weakly, so every draft climbs at least once, and the
+    // revisions keep the winning angle's content.
+    const detail = concreteDetail(point, slot.evidence, slot.slot_index);
     const variants = [
-      // The padded angle always carries a banned word: a visible reject (score 0), never a winner.
       { angle: 'padded', text: `${pick(FILLERS.slice(0, 2), seed)}${lower1(jargonize(point))}${TAILS[0]}, which is really important.` },
-      { angle: 'plain words', text: tidy(plainWords(point)) },
-      { angle: 'terse', text: compress(point) },
+      { angle: 'concise', text: tidy(`In short, ${lower1(concise(point))}`) },
+      ...(detail ? [{ angle: 'concrete', text: tidy(`In practice, ${lower1(stripDot(point))} (${detail})`) }] : []),
+      { angle: 'plain words', text: tidy(`${pick(LEADS, seed)}${lower1(plainWords(point))}${pick(TAILS.slice(1), seed)}`) },
     ];
-    return variants.slice(0, Math.max(1, n));
+    return variants;
   }
-  // Revise: each variant fixes ONE of the best's weakest principles, so a sentence
-  // with several problems takes several iterations (the climb the demo shows).
+  // Revise the best (keeping its angle's content): each variant fixes ONE of its weakest
+  // principles, so a sentence with several problems takes several iterations.
+  const angle = baseAngle(best.angle);
   const keys = best.weakest.map((p) => p.key);
   const [k1, k2] = [keys[0] ?? 'brevity', keys[1] ?? 'plain_words'];
   const variants = [
-    { angle: `fix ${k1}`, text: fix(k1, best.text) },
-    { angle: `fix ${k2}`, text: fix(k2, best.text) },
-    { angle: 'tighten', text: fix('brevity', best.text) },
+    { angle: `${angle} · fix ${k1}`, text: fix(k1, best.text) },
+    { angle: `${angle} · fix ${k2}`, text: fix(k2, best.text) },
+    { angle: `${angle} · tighten`, text: fix('brevity', best.text) },
   ];
   return variants.slice(0, Math.max(1, n));
 };

@@ -110,9 +110,17 @@ export type BatchDetail = {
   signals: { kind: 'edit' | 'mirror_choice'; id: number; before: string; after: string }[];
   inferences: { signal_id: number; why_before_worse: string; why_after_better: string; principle_keys: string[]; confidence: number }[];
   new_evals: { id: number; principle_key: string; spec: UnitEvalSpec }[];
+  /** Existing evals this batch changed: quarantined, restored, or rewritten (spec is the current one). */
+  revised_evals?: { id: number; principle_key: string; status: string; reason: string | null; spec: UnitEvalSpec }[];
   rounds: { round: number; pass_rate: number; baseline_pass_rate: number; by_principle: Record<string, { passed: number; total: number; baseline?: number }> }[];
   proposal: { diff_md: string; rationale: string; status: string } | null;
   gate: GateDecision | null;
+  /** Set when the batch is a learning job for one story (see LearningJob). */
+  clarification_id?: number | null;
+  story_title?: string | null;
+  /** After a merge the story's fields are rewritten with the merged playbook: before = the
+   *  newest generation on the base version, after = the rewrite. Empty until the rewrite lands. */
+  retests?: { field: string; before: GenerationDetail | null; after: GenerationDetail | null }[];
 };
 
 // GET /api/v1/learning/evals → the user's unit-eval suite with the latest result per eval
@@ -123,3 +131,23 @@ export type EvalsView = {
 
 // POST /api/v1/learning/playbook/rollback body: { to_version_id } → PlaybookView
 export type RollbackRequest = { to_version_id: number };
+
+// GET /api/v1/learning/jobs → one learning job per confirmed story (status 'complete') with
+// sentence edits. A waiting job starts by itself at due_at; the user can start it early.
+// POST /api/v1/learning/jobs/:clarification_id/start → ReflectQueued (409 when a batch is open,
+// 400 when the story has no unreflected edits)
+export type JobStatus = 'waiting' | 'queued' | 'running' | 'merged' | 'abandoned';
+export type LearningJob = {
+  key: string; // 'story:<clarification_id>' while waiting, 'batch:<batch_id>' once started
+  clarification_id: number;
+  story_title: string;
+  adjustments: number; // edits (+ variant swaps) this job learns from
+  status: JobStatus;
+  due_at: string | null; // when a waiting job starts by itself
+  batch_id: number | null;
+  base_version: number | null;
+  merged_version: number | null;
+  pass_rate: { before: number; after: number } | null; // the final eval round, once finished
+  created_at: string; // newest edit (waiting) or the batch request time
+};
+export type JobsView = { now: string; auto_start_ms: number; jobs: LearningJob[] };

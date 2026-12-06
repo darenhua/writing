@@ -339,7 +339,13 @@ export async function getSignalsView(userId: number, limit = 50): Promise<Signal
  * Throws BatchOpenError when one is already open, NoSignalsError when there is
  * nothing new.
  */
-export async function requestReflection(userId: number): Promise<ReflectQueued> {
+/**
+ * Queues a reflection batch claiming the user's unreflected signals. With
+ * `clarificationId` (a learning job) it claims only that story's edits and the
+ * swaps on that story's generations, and records the story on the batch.
+ */
+export async function requestReflection(userId: number, opts: { clarificationId?: number } = {}): Promise<ReflectQueued> {
+  const story = opts.clarificationId ?? null;
   let out: {
     batch_id: number;
     signal_count: number;
@@ -352,20 +358,29 @@ export async function requestReflection(userId: number): Promise<ReflectQueued> 
     out = await inTransaction(undefined, async (tx) => {
       const open = await openBatch(userId, tx);
       if (open) throw new BatchOpenError(open.id);
-      if ((await countUnreflected(userId, tx)) === 0) throw new NoSignalsError();
+      if (story == null && (await countUnreflected(userId, tx)) === 0) throw new NoSignalsError();
       const { version_id } = await getEffectivePlaybook(userId, tx);
-      const [batch] = await tx.insert(reflectionBatches).values({ user_id: userId, base_version_id: version_id }).returning({ id: reflectionBatches.id });
+      const [batch] = await tx
+        .insert(reflectionBatches)
+        .values({ user_id: userId, base_version_id: version_id, clarification_id: story })
+        .returning({ id: reflectionBatches.id });
       const e = await tx
         .update(edits)
         .set({ batch_id: batch.id })
-        .where(and(eq(edits.user_id, userId), isNull(edits.batch_id)))
+        .where(and(eq(edits.user_id, userId), isNull(edits.batch_id), story == null ? undefined : eq(edits.clarification_id, story)))
         .returning({ id: edits.id });
       const m = await tx
         .update(mirrorChoices)
         .set({ batch_id: batch.id })
-        .where(and(eq(mirrorChoices.user_id, userId), isNull(mirrorChoices.batch_id)))
+        .where(
+          and(
+            eq(mirrorChoices.user_id, userId),
+            isNull(mirrorChoices.batch_id),
+            story == null ? undefined : sql`${mirrorChoices.generation_id} IN (SELECT id FROM ${generations} WHERE clarification_id = ${story})`,
+          ),
+        )
         .returning({ id: mirrorChoices.id });
-      if (e.length + m.length === 0) throw new NoSignalsError(); // raced with another request
+      if (e.length + m.length === 0) throw new NoSignalsError(); // nothing to claim, or raced with another request
       return {
         batch_id: batch.id,
         signal_count: e.length + m.length,
@@ -385,6 +400,7 @@ export async function requestReflection(userId: number): Promise<ReflectQueued> 
     edits: out.edits,
     swaps: out.swaps,
     base_version_id: out.base_version_id,
+    clarification_id: story,
   });
   return { batch_id: out.batch_id, signal_count: out.signal_count };
 }
