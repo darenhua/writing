@@ -1,14 +1,18 @@
 import { sql } from 'drizzle-orm';
 import { inTransaction } from './db/client';
 import { FIELDS, createClarification, findClarification, updateClarification, type Field } from './clarifications';
-import { appendEvent, attachEvidence, createResearch, findResearch, setResearchStatus, type Research } from './research';
+import { appendEvent, attachEvidence, createResearch, findResearch, setResearchStatus, type Research, type ResearchMode } from './research';
 import { enqueueTurn, hasActiveTurn, latestTurn, type TurnResult } from './turns';
 
-// The clarification conversation as use cases. A clarification is a
-// back-and-forth between the user's Claude Code subagent and the research
-// agent. The subagent's moves (start, reply) are recorded and queued at once;
-// the agent's turn runs in the backend worker, and waitForResearch reports
-// its outcome.
+// The clarification conversation as use cases. Two ways in:
+//  - interactive: a back-and-forth between the writing plugin's clarifier
+//    subagent (through the writing-chat CLI and /api/v1/cli) and the research
+//    agent. The subagent's moves (start, reply) are recorded and queued at once;
+//    the agent's turn runs in the backend worker, and waitForResearch reports
+//    its outcome.
+//  - autonomous: the MCP tool clarify_project hands over the conversation's
+//    context once. Nobody answers questions; the agent finishes on its own and
+//    the result appears on the dashboard.
 
 export class DomainError extends Error {
   constructor(
@@ -24,11 +28,16 @@ export const POLL_AFTER_MS = 2000;
 
 export type Answer = { question_id: number; answer: string; evidence_ids?: number[] };
 
-/** Opens a clarification with the subagent's brief and queues the agent's first turn. */
-export async function startClarification(userId: number, title: string, brief: string): Promise<Research> {
+/** Opens a clarification with the caller's brief and queues the agent's first turn. */
+export async function startClarification(
+  userId: number,
+  title: string,
+  brief: string,
+  mode: ResearchMode = 'interactive',
+): Promise<Research> {
   return inTransaction(undefined, async (tx) => {
-    const c = await createClarification(userId, title, tx);
-    const research = await createResearch(c.id, null, tx);
+    const c = await createClarification(userId, title.trim().slice(0, 120) || 'Untitled project', tx);
+    const research = await createResearch(c.id, { mode }, tx);
     await appendEvent(research.id, { actor: 'user_agent', kind: 'answer', content: brief }, tx);
     await enqueueTurn(research.id, tx);
     return research;
@@ -42,9 +51,13 @@ export async function replyToResearch(userId: number, researchId: number, answer
     await tx.execute(sql`SELECT 1 FROM research WHERE id = ${researchId} FOR UPDATE`);
     const research = await findResearch(userId, researchId, tx);
     if (!research) throw new DomainError('not_found', `No research ${researchId} for this user.`);
+    if (research.mode === 'autonomous') throw new DomainError('conflict', 'This research run is autonomous: it takes no answers.');
     if (research.status === 'done') throw new DomainError('conflict', 'This clarification is already complete. Start a new one to revise it.');
     if (await hasActiveTurn(research.id, tx)) {
-      throw new DomainError('conflict', 'The research agent is still working on the last reply. Call wait_for_research for its questions.');
+      throw new DomainError('conflict', 'The research agent is still working on the last reply. Wait for its questions first.');
+    }
+    if (research.status !== 'waiting') {
+      throw new DomainError('conflict', `Research ${researchId} is ${research.status}, not waiting for answers.`);
     }
     for (const a of answers) {
       const event = await appendEvent(research.id, { actor: 'user_agent', kind: 'answer', content: a.answer, data: { question_id: a.question_id } }, tx);

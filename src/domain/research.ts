@@ -6,6 +6,7 @@ import { findClarification, type Clarification, type Field } from './clarificati
 
 export type Research = typeof research.$inferSelect;
 export type ResearchStatus = Research['status'];
+export type ResearchMode = Research['mode'];
 export type ResearchEvent = typeof researchEvents.$inferSelect;
 export type EventActor = ResearchEvent['actor'];
 export type EventKind = ResearchEvent['kind'];
@@ -29,11 +30,24 @@ export type ResearchLog = {
   evidence: Evidence[];
 };
 
-export async function createResearch(clarificationId: number, field: Field | null = null, tx?: Executor): Promise<Research> {
+export async function createResearch(
+  clarificationId: number,
+  opts: { field?: Field | null; mode?: ResearchMode } = {},
+  tx?: Executor,
+): Promise<Research> {
   const db = tx ?? (await ready());
   const token = randomBytes(18).toString('base64url');
-  const [row] = await db.insert(research).values({ clarification_id: clarificationId, field, evidence_token: token }).returning();
+  const [row] = await db
+    .insert(research)
+    .values({ clarification_id: clarificationId, field: opts.field ?? null, mode: opts.mode ?? 'interactive', evidence_token: token })
+    .returning();
   return row;
+}
+
+/** A research run by id, whoever owns it. For the agent's own tools, which act on server-set context. */
+export async function getResearch(researchId: number): Promise<Research | null> {
+  const db = await ready();
+  return (await db.select().from(research).where(eq(research.id, researchId)))[0] ?? null;
 }
 
 /** A research run, only if it belongs to one of this user's clarifications. */

@@ -13,9 +13,11 @@ export function publicUrl(): string {
   return (process.env.PUBLIC_URL ?? `http://127.0.0.1:${Number(process.env.WEB_PORT) || 4112}`).replace(/\/$/, '');
 }
 
-/** A dashboard path in the frontend: /dashboard or /dashboard/clarifications/<id>. */
-export const dashboardPath = (clarificationId?: number) =>
-  clarificationId ? `/dashboard/clarifications/${clarificationId}` : '/dashboard';
+/** A dashboard path in the frontend: /stories (the home page) or one story, /stories/<id>. */
+export const dashboardPath = (clarificationId?: number) => (clarificationId ? `/stories/${clarificationId}` : '/stories');
+
+/** One research run's trace in the frontend. */
+export const researchPath = (researchId: number) => `/research/${researchId}`;
 
 /** A link that signs the user in and opens a dashboard page. With username-only accounts this is no weaker than the login form. */
 export function dashboardLink(username: string, path = dashboardPath()): string {

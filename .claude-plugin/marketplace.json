@@ -1,11 +1,13 @@
 {
   "name": "writing-marketplace",
-  "owner": { "name": "darenhua" },
+  "owner": {
+    "name": "darenhua"
+  },
   "plugins": [
     {
       "name": "writing",
       "source": "./plugin",
-      "description": "Turn your Claude Code conversation about a hackathon project into a clear clarification of who it's for, what it solves and how."
+      "description": "/writing:clarify: a subagent reads your Claude Code conversation and works with the writing server's research agent to clarify your hackathon project (who it's for, the problem, the solution)."
     }
   ]
 }

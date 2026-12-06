@@ -21,6 +21,7 @@ import {
   EVENT_ACTORS,
   EVENT_KINDS,
   FIELDS,
+  RESEARCH_MODES,
   RESEARCH_STATUSES,
   TURN_STATUSES,
 } from '../../shared/vocabulary';
@@ -80,10 +81,12 @@ export const research = pgTable(
     field: text({ enum: FIELDS }),
     status: text({ enum: RESEARCH_STATUSES }).notNull().default('running'),
     evidence_token: text().notNull().unique(),
+    mode: text({ enum: RESEARCH_MODES }).notNull().default('interactive'),
     created_at: createdAt(),
   },
   (t) => [
     index('research_clarification').on(t.clarification_id),
+    check('research_mode_check', oneOf(t.mode, RESEARCH_MODES)),
     check('research_field_check', oneOf(t.field, FIELDS)),
     check('research_status_check', oneOf(t.status, RESEARCH_STATUSES)),
   ],

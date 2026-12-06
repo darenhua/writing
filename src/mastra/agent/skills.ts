@@ -65,7 +65,7 @@ Write markdown in exactly this shape:
 | **User objective** | <one sentence> |
 | **Problem** | <one or two sentences> |
 | **Solution** | <one or two sentences> |
-| **Subproblems** | 1. <short> <br> 2. <short> <br> 3. <short> |
+| **Subproblems** | 1. <short>; 2. <short>; 3. <short> |
 
 **Not established yet:** <the gaps, in one line, or "Nothing major.">
 

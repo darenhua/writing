@@ -26,7 +26,8 @@ import {
 } from '../domain';
 import { SESSION_COOKIE, readSession, sessionValue } from './session';
 
-// /api/v1: the REST API the web frontend and the writing-chat CLI use. JSON in
+// /api/v1: the REST API the web frontend uses (the writing-chat CLI has its own
+// routes in cli.ts, and uploads evidence here). JSON in
 // and out, checked against src/shared/api.ts. Signed-in routes read the
 // session cookie; /evidence is authorized by a research run's evidence token.
 
@@ -43,7 +44,8 @@ async function body<S extends z.ZodType>(c: Context, schema: S): Promise<z.infer
 }
 
 // Sign-in links only redirect within the dashboard, never to another site.
-const safeNext = (next: unknown) => (typeof next === 'string' && /^\/dashboard(\/[\w/-]*)?$/.test(next) ? next : '/dashboard');
+const safeNext = (next: unknown) =>
+  typeof next === 'string' && /^\/(dashboard|stories|research)(\/[\w/-]*)?$/.test(next) ? next : '/stories';
 
 function signIn(c: Context, user: User) {
   setCookie(c, SESSION_COOKIE, sessionValue(user.id), {

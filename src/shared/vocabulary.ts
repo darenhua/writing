@@ -17,3 +17,10 @@ export const RESEARCH_STATUSES = ['running', 'waiting', 'done', 'failed'] as con
 export const EVENT_ACTORS = ['agent', 'user_agent', 'system'] as const;
 export const EVENT_KINDS = ['reasoning', 'text', 'tool_call', 'tool_result', 'question', 'answer'] as const;
 export const TURN_STATUSES = ['queued', 'running', 'done', 'failed'] as const;
+
+/**
+ * How a research run gets answers. interactive: the plugin's clarifier subagent answers
+ * the agent's questions through the CLI. autonomous: the MCP tool clarify_project hands
+ * over the context once and nobody answers; the agent must finish on its own.
+ */
+export const RESEARCH_MODES = ['interactive', 'autonomous'] as const;

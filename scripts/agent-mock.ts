@@ -1,8 +1,11 @@
-// Runs the full clarification loop with a scripted fake model: the backend's
-// HTTP app on an ephemeral port, its turn worker, and a real MCP client. It
-// checks the MCP contract (start and reply return at once, wait_for_research
-// returns the questions and then the report), the trace, evidence, statuses
-// and user isolation, in a throwaway database. No API key or server needed.
+// Runs both clarification paths with a scripted fake model: the backend's HTTP
+// app on an ephemeral port and its turn worker.
+//  - interactive: the plugin's real writing-chat CLI against /api/v1/cli (start
+//    and reply return at once, status --wait returns the questions and then the
+//    report), with evidence, the trace, statuses and user isolation.
+//  - autonomous: a real MCP client calls clarify_project, which returns at once;
+//    the run then completes with no further calls and refuses answers.
+// In a throwaway database. No API key or server needed.
 // Usage: npm run test:agent   (needs the local Postgres: npm run db:up)
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -159,42 +162,59 @@ function mcp(username: string) {
     if (r?.isError) throw new Error(text ?? JSON.stringify(r));
     return text !== undefined ? JSON.parse(text) : r;
   };
-  return { call, close: () => client.disconnect() };
+  return { call, listTools: () => client.listTools(), close: () => client.disconnect() };
 }
 const timed = async <T>(p: Promise<T>): Promise<[T, number]> => {
   const t0 = Date.now();
   const v = await p;
   return [v, Date.now() - t0];
 };
-async function waitDone(call: (t: string, a: Record<string, unknown>) => Promise<any>, research_id: number) {
-  for (let i = 0; i < 10; i++) {
-    const r = await call('wait_for_research', { research_id, wait_seconds: 10 });
-    if (r.status !== 'still_running') return r;
-  }
-  throw new Error('research never finished');
+
+// The plugin's CLI, run as the clarifier subagent runs it.
+const { execFile } = await import('node:child_process');
+const CLI = new URL('../plugin/bin/writing-chat', import.meta.url).pathname;
+function cli(username: string, ...args: string[]): Promise<any> {
+  return new Promise((resolve, reject) =>
+    execFile('node', [CLI, ...args, '--json', '--server', origin, '--username', username], { timeout: 60_000 }, (err, stdout, stderr) =>
+      err ? reject(new Error(`writing-chat ${args[0]}: ${stderr || err.message}`)) : resolve(JSON.parse(stdout)),
+    ),
+  );
 }
+/** A raw call to the CLI's API, for the cases the CLI itself turns into an exit code. */
+const cliApi = (username: string, method: string, route: string, body?: unknown) =>
+  fetch(`${origin}/api/v1/cli${route}`, {
+    method,
+    headers: { 'X-Username': username, 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
 
 const me = mcp('mocktest');
 try {
-  // start_clarification returns before the agent's (slow) first model call finishes.
+  // ---- interactive: plugin -> writing-chat -> /api/v1/cli ----
+
+  const who = await cli('mocktest', 'whoami');
+  assert.equal(who.username, 'mocktest');
+  assert.equal((await cliApi('', 'GET', '/whoami')).status, 401, 'the CLI API needs a username');
+
+  // start returns before the agent's (slow) first model call finishes.
   const [start, startMs] = await timed(
-    me.call('start_clarification', { title: 'Working title', brief: 'A tool that mirrors a hackathon chat back as five fields.' }),
+    cli('mocktest', 'start', '--title', 'Working title', '--brief', 'A tool that mirrors a hackathon chat back as five fields.', '--no-wait'),
   );
   console.log(`start -> ${start.status} in ${startMs} ms`);
   assert.equal(start.status, 'running');
-  assert.ok(startMs < 1000, `start_clarification took ${startMs} ms`);
-  assert.ok(start.research_id && start.poll_after_ms >= 0);
+  assert.ok(start.research_id && start.story_id);
+  const early = await cli('mocktest', 'status', String(start.research_id));
+  assert.equal(early.status, 'running');
 
-  // A short wait comes back still_running; a longer one returns the questions.
-  const early = await me.call('wait_for_research', { research_id: start.research_id, wait_seconds: 0 });
-  assert.equal(early.status, 'still_running');
-  const asked = await waitDone(me.call, start.research_id);
-  console.log('wait  ->', asked.status, asked.questions);
+  const asked = await cli('mocktest', 'status', String(start.research_id), '--wait');
+  console.log('status ->', asked.status, asked.questions);
   assert.equal(asked.status, 'needs_answers');
+  assert.equal(asked.mode, 'interactive');
   assert.equal(asked.questions.length, 2);
   assert.ok(asked.evidence_upload?.token);
+  assert.match(asked.story_url, new RegExp(`next=${encodeURIComponent(`/stories/${start.story_id}`)}`));
 
-  // The CLI's upload, through the REST API.
+  // The CLI's attach uploads here (it reads the transcript first, so post directly).
   const up = await fetch(asked.evidence_upload.url, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -206,29 +226,28 @@ try {
   assert.equal(up.status, 200);
   const ev = (await up.json()).evidence;
 
-  const [reply, replyMs] = await timed(
-    me.call('reply_to_research', {
-      research_id: start.research_id,
-      answers: [
-        { question_id: asked.questions[0].id, answer: 'First-time hackathon participants.', evidence_ids: [ev[0].id] },
-        { question_id: asked.questions[1].id, answer: 'They dropped the pitch-deck idea for now.', evidence_ids: [ev[0].id] },
-      ],
-    }),
-  );
+  const answers = [
+    { question_id: asked.questions[0].id, answer: 'First-time hackathon participants.', evidence_ids: [ev[0].id] },
+    { question_id: asked.questions[1].id, answer: 'They dropped the pitch-deck idea for now.', evidence_ids: [ev[0].id] },
+  ];
+  const [reply, replyMs] = await timed(cli('mocktest', 'reply', String(start.research_id), '--answers', JSON.stringify(answers), '--no-wait'));
   console.log(`reply -> ${reply.status} in ${replyMs} ms`);
   assert.equal(reply.status, 'running');
-  assert.ok(replyMs < 1000, `reply_to_research took ${replyMs} ms`);
 
-  // A second reply while the turn runs is refused, and so is another user.
-  await assert.rejects(me.call('reply_to_research', { research_id: start.research_id, answers: [{ question_id: 1, answer: 'x' }] }), /still working/);
-  const intruder = mcp('intruder');
-  await assert.rejects(intruder.call('wait_for_research', { research_id: start.research_id, wait_seconds: 0 }), /No research/);
-  await intruder.close();
+  // A second reply while the turn runs is refused, and another user can't see the run.
+  const again = await cliApi('mocktest', 'POST', `/research/${start.research_id}/answers`, { answers: [{ question_id: 1, answer: 'x' }] });
+  assert.equal(again.status, 409);
+  assert.match((await again.json()).error, /still working/);
+  assert.equal((await cliApi('intruder', 'GET', `/research/${start.research_id}`)).status, 404);
+  assert.equal((await cliApi('intruder', 'POST', `/research/${start.research_id}/answers`, { answers })).status, 404);
 
-  const done = await waitDone(me.call, start.research_id);
-  console.log('wait  ->', done.status);
+  const done = await cli('mocktest', 'status', String(start.research_id), '--wait');
+  console.log('status ->', done.status);
   assert.equal(done.status, 'complete', JSON.stringify(done));
   assert.match(done.report, /Pitch Mirror/);
+  // Answering a finished run is refused.
+  assert.equal((await cliApi('mocktest', 'POST', `/research/${start.research_id}/answers`, { answers })).status, 409);
+  start.clarification_id = start.story_id;
 
   const user = await db.getOrCreateUser('mocktest');
   const detail = (await db.getClarificationDetail(user.id, start.clarification_id))!;
@@ -273,6 +292,43 @@ try {
   rc.set(CTX.researchId, r2.id);
   const limited: any = await askUserAgent.execute!({ questions: [{ question: 'one more?' }] } as any, { requestContext: rc } as any).catch((e: Error) => e);
   assert.match(String(limited?.message ?? JSON.stringify(limited)), /No questions left/, 'round limit enforced');
+
+  // ---- autonomous: MCP clarify_project, fire and forget ----
+
+  const toolNames = Object.keys(await me.listTools());
+  assert.ok(toolNames.includes('w_clarify_project'), 'clarify_project is served');
+  for (const gone of ['start_clarification', 'wait_for_research', 'reply_to_research']) {
+    assert.ok(!toolNames.includes(`w_${gone}`), `${gone} is no longer an MCP tool`);
+  }
+  const [fired, firedMs] = await timed(
+    me.call('clarify_project', { title: 'Mirror', context: 'The user wants a tool that mirrors a hackathon chat back as five fields, for first-timers.' }),
+  );
+  console.log(`clarify_project -> ${fired.status} in ${firedMs} ms`);
+  assert.equal(fired.status, 'started');
+  assert.ok(firedMs < 1000, `clarify_project took ${firedMs} ms`);
+  assert.match(fired.story_url, new RegExp(encodeURIComponent(`/stories/${fired.story_id}`)));
+
+  // Nobody answers an autonomous run.
+  const refused = await cliApi('mocktest', 'POST', `/research/${fired.research_id}/answers`, { answers: [{ question_id: 1, answer: 'x' }] });
+  assert.equal(refused.status, 409);
+  assert.match((await refused.json()).error, /autonomous/);
+
+  // It completes with no further calls (status here only observes it).
+  const auto = await db.waitForResearch(user.id, fired.research_id, 30_000);
+  assert.equal(auto.outcome.status, 'complete', JSON.stringify(auto.outcome));
+  const autoLog = (await db.getResearchLog(fired.research_id))!;
+  assert.equal(autoLog.research.mode, 'autonomous');
+  assert.ok(!autoLog.events.some((e) => e.kind === 'question'), 'an autonomous run asks no questions');
+
+  // ask_user_agent refuses in an autonomous run.
+  const c3 = await db.createClarification(user.id, 'Autonomous');
+  const r3 = await db.createResearch(c3.id, { mode: 'autonomous' });
+  const rc3 = new RequestContext();
+  rc3.set(CTX.userId, user.id);
+  rc3.set(CTX.clarificationId, c3.id);
+  rc3.set(CTX.researchId, r3.id);
+  const noAsk: any = await askUserAgent.execute!({ questions: [{ question: 'who?' }] } as any, { requestContext: rc3 } as any).catch((e: Error) => e);
+  assert.match(String(noAsk?.message ?? JSON.stringify(noAsk)), /autonomous/, 'ask_user_agent refuses in autonomous runs');
 } finally {
   await me.close();
   await worker.stop();

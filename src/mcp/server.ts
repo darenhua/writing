@@ -3,29 +3,20 @@ import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import { MCPServer } from '@mastra/mcp';
 import type { Context } from 'hono';
 import { setRequestAuthFromHeader } from './identity';
-import {
-  getClarification,
-  listClarificationsTool,
-  replyToResearch,
-  startClarification,
-  waitForResearch,
-  whoami,
-} from './tools';
+import { clarifyProject, getClarification, listClarificationsTool, whoami } from './tools';
 
 export const MCP_PATH = '/mcp';
 
 export const bridge = new MCPServer({
   id: 'bridge',
   name: 'Writing Bridge',
-  version: '0.3.0',
+  version: '0.4.0',
   description: "Bridge between a Claude Code session and the writing server's research agent",
   instructions:
-    "Clarifications are long back-and-forths with a research agent. Run them in a subagent (the writing plugin's `clarifier`), not in the main conversation. start_clarification and reply_to_research return at once; wait_for_research returns the agent's questions or report.",
+    "clarify_project starts a clarification of the user's project in the background and returns a story link at once. Give the user the link and carry on; don't wait or poll. For the interactive version, where the research agent's questions are answered from the user's real conversation, use the writing plugin's /writing:clarify.",
   tools: {
     whoami,
-    start_clarification: startClarification,
-    wait_for_research: waitForResearch,
-    reply_to_research: replyToResearch,
+    clarify_project: clarifyProject,
     get_clarification: getClarification,
     list_clarifications: listClarificationsTool,
   },
