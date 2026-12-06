@@ -1,51 +1,94 @@
 # writing
 
-An MCP server built with [Mastra](https://mastra.ai) that bridges a Claude Code session to a server-side research agent. The agent writes a **clarification** of the user's hackathon project: five fields (ideal user, user objective, problem, solution, subproblems) that mirror the user's own thinking.
+A backend that bridges a Claude Code session to a server-side research agent, over MCP. The agent writes a **clarification** of the user's hackathon project: five fields (ideal user, user objective, problem, solution, subproblems) that mirror the user's own thinking.
 
 ## How it works
 
 ```
-Claude Code (user)                         writing server (Mastra)
-──────────────────                         ───────────────────────
-/writing:clarify  ─▶ clarifier subagent ──MCP──▶ start_clarification ─▶ research agent turn
-                      │   ▲                      reply_to_research   ─▶ research agent turn ...
-                      │   └── questions ◀────────  (status needs_answers | complete)
-                      └─ writing-chat CLI ──POST /evidence──▶ verbatim chat snapshots
-                                                                │
-                         browser ─▶ /dashboard ◀── clarifications, research trace, evidence
+Claude Code (user)                          writing backend (Hono, one process)
+──────────────────                          ───────────────────────────────────
+/writing:clarify ─▶ clarifier subagent ──MCP──▶ start_clarification ─┐ records input,
+                     │   ▲                      reply_to_research   ─┤ queues a turn,
+                     │   │                                           │ returns "running"
+                     │   └── questions/report ◀ wait_for_research ◀──┤ (long-polls ≤25 s)
+                     │                                               ▼
+                     │                                 turn worker ─▶ research agent (Mastra)
+                     └─ writing-chat CLI ──POST /api/v1/evidence──▶ verbatim chat snapshots
+                                                                     │
+browser ─▶ web frontend (static) ──/api/v1──▶ same backend ◀─────────┘ Postgres
 ```
 
 1. The `/writing:clarify` skill starts the plugin's `clarifier` subagent, so the long back-and-forth stays out of the main conversation.
 2. The subagent can't see the main conversation, so it reads it with the `writing-chat` CLI, from the session transcript on disk.
-3. It opens a clarification with a short brief. The research agent replies with questions.
-4. For each round, the subagent searches the chat. The CLI uploads the supporting messages verbatim as evidence, so a model never retypes them. The subagent then answers each question, citing those evidence ids.
-5. The agent saves fields as it goes. When it's done, it writes a compact report with its second skill and returns it. The subagent hands the report and a dashboard link back to the main conversation.
+3. It opens a clarification with a short brief. The call returns at once; the research agent's turn is queued.
+4. The subagent calls `wait_for_research`, which waits up to about 20 seconds and returns the agent's questions, or `still_running`, in which case it calls again.
+5. For each round, the subagent searches the chat. The CLI uploads the supporting messages verbatim as evidence, so a model never retypes them. The subagent answers each question, citing those evidence ids, and waits again.
+6. The agent saves fields as it goes. When it's done, it writes a compact report with its second skill, and `wait_for_research` returns it. The subagent hands the report and a dashboard link back to the main conversation.
 
-The server can't call into Claude Code, so each MCP call runs one agent turn and the whole conversation lives in the database. That makes each turn stateless.
+The server can't call into Claude Code, so the whole conversation lives in the database and each agent turn is stateless. Turns run in the backend's worker, not inside MCP requests: a turn can take minutes (the advisor alone can take two), longer than an MCP client will hold a request open.
+
+### Processes
+
+| Process | Code | Dev | Production |
+| --- | --- | --- | --- |
+| Backend: MCP (`/mcp`), REST API (`/api/v1`), turn worker | `src/server.ts` | `127.0.0.1:4111` | `mcp.writing.<domain>`, and `/api/*` on `web.writing.<domain>` |
+| Web frontend: the user dashboard, static files | `web/` | `127.0.0.1:4112`, forwards `/api` to the backend | `web.writing.<domain>` |
+| Mastra Studio: admin view of the agent | `src/mastra/index.ts` | `npm run studio`, `127.0.0.1:4113` | `dashboard.writing.<domain>` |
+
+All three share the domain layer in `src/domain/`: the Drizzle schema, migrations, and every query. The REST API and the MCP tools call only that layer, and the research agent's tools do too.
 
 ## Requirements
 
 - Node 22 or later
+- Docker, for the local Postgres
 
 ## Setup
 
 ```sh
 npm install
+cp .env.example .env   # POSTGRES_URL points at the local Postgres; add Vertex settings for real turns
+npm run db:up          # Postgres 17 on 127.0.0.1:55440, database writing_main
 ```
 
 ## Run
 
 ```sh
-npm run dev      # dev server with file watching and the Mastra playground
-npm run build    # production build into .mastra/output
-npm start        # run the production build
+npm run dev      # backend on :4111 and frontend on :4112, with file watching
+npm run studio   # Mastra Studio on :4113 (optional)
+npm run build    # production build: dist/server.mjs, web/dist/app.js, .mastra/output (Studio)
+npm start        # run the built backend
 ```
 
-The server listens on `127.0.0.1:4111`, or on `$HOST`/`$PORT` when they are set. The MCP endpoint is:
+The backend applies pending migrations when it boots, so `npm run dev` on a fresh database creates the tables. It listens on `127.0.0.1:4111`, or on `$HOST`/`$PORT`. The MCP endpoint is:
 
 ```
-http://127.0.0.1:4111/api/mcp/bridge/mcp
+http://127.0.0.1:4111/mcp
 ```
+
+Open the dashboard at `http://127.0.0.1:4112`. The frontend server forwards `/api/*` to the backend, the way Caddy does in production, so the session cookie is same-origin in both.
+
+## Database
+
+Postgres everywhere: local Docker in dev (`docker-compose.yml`), RDS in production. The app reads only `POSTGRES_URL`.
+
+| Where | Database |
+| --- | --- |
+| Main checkout | `writing_main` in the local container |
+| Worktree slot N | `writing_slotN` in the same container |
+| Production | RDS `writing` (pdev injects `POSTGRES_URL`) |
+
+The schema lives in `src/domain/db/schema.ts`. To change it:
+
+1. Edit `schema.ts`.
+2. `npm run db:generate` writes `drizzle/00NN_*.sql` and its snapshot. Read the SQL.
+3. Restart the backend; it applies the migration (under a Postgres advisory lock, so two processes booting together are safe).
+4. Commit the schema, the SQL and `drizzle/meta/` together. In production, pressing Release is what applies it.
+
+A migration must work with the previous release too, because a rollback runs the old code on the new schema: add columns as nullable or defaulted, and drop them a release later.
+
+- `npm run db:reset` drops and recreates this checkout's own database (the one in `POSTGRES_URL`). It refuses anything not on loopback.
+- `npm run db:studio` opens Drizzle Studio.
+- Two branches that each generate `000N` conflict in `drizzle/meta/_journal.json`. Rebase, delete your branch's generated files, run `db:generate` again, then `db:reset` in your slot.
 
 ## Install the Claude Code plugin
 
@@ -63,7 +106,7 @@ claude plugin install writing@writing-marketplace --config username=<your-userna
 
 Or inside Claude Code: `/plugin marketplace add darenhua/writing`, then `/plugin install writing@writing-marketplace`, which asks for a username. Change it later with `/plugin configure writing@writing-marketplace`.
 
-The plugin connects to `http://127.0.0.1:4111/api/mcp/bridge/mcp`. To use another server, set `WRITING_MCP_URL` in the environment Claude Code starts from (for a worktree slot, `http://127.0.0.1:412N/api/mcp/bridge/mcp`). The server must be reachable from the user's machine, so a shared server needs a public HTTPS URL.
+The plugin connects to `http://127.0.0.1:4111/mcp`. To use another server, set `WRITING_MCP_URL` in the environment Claude Code starts from (production: `https://mcp.writing.52-8-99-85.sslip.io/mcp`; a worktree slot: `http://127.0.0.1:417N/mcp`). The server must be reachable from the user's machine, so a shared server needs a public HTTPS URL.
 
 Then, in a conversation about your project, run `/writing:clarify`.
 
@@ -73,11 +116,11 @@ There are no passwords yet. A username is the whole account: 2 to 32 letters, di
 
 **Over MCP**, the plugin sends the username from its settings as the `X-Username` header, and `server.mcpOptions.setRequestAuth` turns it into the request's auth info. Without the header (for example, a hand-added MCP server), tools take a `username` argument and Claude asks for it. When both are present the header wins, so a model can't switch accounts by passing another name.
 
-**In the browser**, `/login` takes a username and sets a signed session cookie: an HMAC over the user id, valid for 90 days. `/dashboard` shows that account; it lists that user's clarifications, each with its research trace. `whoami` returns a one-click sign-in link (`/login?username=<name>&next=/dashboard`). That's no weaker than the form, since the form only needs the username too.
+**In the browser**, the frontend's `/login` page posts a username to `POST /api/v1/login`, which sets a signed session cookie: an HMAC over the user id, valid for 90 days. `/dashboard` shows that account; it lists that user's clarifications, each with its research trace. `whoami` returns a one-click sign-in link (`/api/v1/login?username=<name>&next=/dashboard`). That's no weaker than the form, since the form only needs the username too.
 
 Since a username is all it takes, anyone who knows yours can act as you. Treat this as identification, not authentication, until real auth (OAuth) lands.
 
-Data lives in SQLite at `data/app.db` in the checkout root, so each worktree slot has its own, next to a generated `data/session-secret`. A build with no git checkout uses `data/` under its working directory. Override with `DATABASE_URL`, `DATA_DIR` and `SESSION_SECRET`. Set `PUBLIC_URL` to the address people open the dashboard at, so sign-in links point there.
+The session secret is generated into `data/session-secret` in the checkout root (each worktree slot has its own); a build with no git checkout uses `data/` under its working directory. In production it sits next to the file `DATABASE_URL` that pdev writes (`/var/lib/apps/writing/`). Override with `DATA_DIR` or `SESSION_SECRET`. Set `PUBLIC_URL` to the address people open the dashboard at, so sign-in links and the evidence upload URL point there.
 
 ## The research agent
 
@@ -99,7 +142,7 @@ Files:
   - `clarify-project`: how to research and write the five fields as a mirror of the user's thinking, not a pitch. It is inlined in the instructions and also loadable.
   - `present-clarification`: the compact table report.
 - **`tools.ts`**: the loop agent's tools: `read_clarification`, `write_field`, `set_title`, `ask_user_agent`, `consult_advisor` (at most 2 per research run; the result includes the advisor's thought summary), `complete` and `list_past_clarifications`. The user and clarification they act on come from server-set request context, never from the model.
-- **`run.ts`**: one turn.
+- **`run.ts`**: one turn. The backend's turn worker (`src/worker.ts`) calls it; MCP requests never do.
   - Rebuilds the prompt from the research log.
   - Streams the agent, writing every step to the trace as it happens: reasoning, text, each tool call and result, questions.
   - Stops right after `ask_user_agent` or `complete`.
@@ -116,12 +159,31 @@ Live checks (they need `.env`):
 | Tool | Called by | What it does |
 | --- | --- | --- |
 | `whoami` | anyone | The account (created on first use) and a dashboard sign-in link |
-| `start_clarification` | clarifier subagent | Opens a clarification with a title and brief, then runs the first agent turn |
-| `reply_to_research` | clarifier subagent | Answers questions by id, with `evidence_ids`, then runs the next turn |
+| `start_clarification` | clarifier subagent | Opens a clarification with a title and brief, queues the agent's first turn, and returns at once: `{ research_id, status: 'running', poll_after_ms }` |
+| `wait_for_research` | clarifier subagent | Waits up to `wait_seconds` (default 20, at most 25) for the current turn. Returns `needs_answers` with question ids and the evidence upload URL and token, `complete` with the report, `failed`, or `still_running` (call again) |
+| `reply_to_research` | clarifier subagent | Answers questions by id, with `evidence_ids`, queues the next turn, and returns at once with `status: 'running'` |
 | `get_clarification` | anyone | Status, fields and report of one clarification |
 | `list_clarifications` | anyone | The user's clarifications with links |
 
-Each takes an optional `username`, used only without the header. `POST /evidence` takes the per-research `evidence_token` that the tools return, so the CLI needs no username.
+Each takes an optional `username`, used only without the header. The tools return what the subagent needs next, never raw rows. A reply while a turn is still running is refused with a message telling the subagent to wait.
+
+**Turns.** `start_clarification` and `reply_to_research` record the input, mark the research `running` and insert a row in `research_turns`, in one transaction. Every backend process runs a worker that claims queued turns with `FOR UPDATE SKIP LOCKED`, so with two processes, or a restart, a turn runs exactly once. A running turn heartbeats every 10 s; a turn whose process died is requeued after 45 s by any backend, and fails after three tries. On SIGTERM a backend hands its running turns straight back to the queue. A research run has at most one queued or running turn (a partial unique index). `wait_for_research` polls the database, so it works whichever process runs the turn.
+
+## REST API
+
+`/api/v1`, JSON in and out, validated against the zod schemas in `src/shared/api.ts`. The frontend imports its types from there.
+
+| Route | Auth | What |
+| --- | --- | --- |
+| `POST /login` `{ username }` | none | Signs in (creating the account) and sets the session cookie |
+| `GET /login?username=&next=` | none | The one-click link from `whoami`: signs in and redirects within `/dashboard` |
+| `POST /logout` | none | Clears the cookie |
+| `GET /me` | cookie | The signed-in user |
+| `GET /clarifications` | cookie | The user's clarifications, newest first |
+| `GET /clarifications/:id` | cookie | One clarification: fields, report and every research run's trace and evidence |
+| `POST /evidence` `{ token, messages }` | evidence token | The `writing-chat` CLI's upload of verbatim chat messages |
+
+Responses leave out user ids and evidence tokens.
 
 ## Tables
 
@@ -129,7 +191,8 @@ Each takes an optional `username`, used only without the header. `POST /evidence
 - `clarifications`: `user_id`, `title`, `status` (`researching`, `needs_answers`, `complete` or `failed`), the five fields and `report`
 - `research`: one research agent run per clarification for now. Its `field` column can later scope a run to one field. It also holds `status` and `evidence_token`.
 - `research_events`: the run's sequential trace. Each row has an `actor` (`agent`, `user_agent` or `system`), a `kind` (`reasoning`, `text`, `tool_call`, `tool_result`, `question` or `answer`), an optional `field`, `content` and JSON `data`.
-- `evidence`: verbatim chat snapshots uploaded by the CLI. An answer event can carry several (`event_id`), the way a chat message carries attachments.
+- `evidence`: verbatim chat snapshots uploaded by the CLI. `evidence_links` attaches them to answer events, the way a chat message carries attachments.
+- `research_turns`: the queue of agent turns: `status` (`queued`, `running`, `done` or `failed`), `attempts`, the worker that claimed it and its heartbeat, and the outcome as JSON for `wait_for_research`.
 
 The dashboard shows each run as a group chat:
 
@@ -139,31 +202,17 @@ The dashboard shows each run as a group chat:
 
 ## Test
 
-With the server running:
+The tests need the local Postgres (`npm run db:up`), create throwaway `writing_test_*` databases and drop them afterwards. They use a scripted fake model, so they need no API key.
 
 ```sh
-npm run smoke
+npm test          # both of the below
+npm run typecheck
 ```
 
-- `npm run test:agent` runs the full clarification loop in-process with a scripted fake model and a throwaway database. It checks the trace, evidence, statuses and user isolation, and needs no API key or server.
-- `npm run seed:demo` adds a demo clarification for user `demo` and prints its dashboard link.
-
-`npm run smoke` checks the auth flow end to end against the running server (set `PORT` for a slot):
-
-- Over MCP:
-  - the header creates a user
-  - the same name in any case returns the same user
-  - an argument works without the header
-  - the header beats the argument
-  - a call with neither fails with a message telling Claude what to do
-- In the browser:
-  - signed-out redirect
-  - bad usernames rejected
-  - login reaches the same account as MCP
-  - the one-click link works
-  - redirects never leave the site
-  - a forged cookie is refused
-  - logout clears the session
+- `npm run test:turns`: the concurrency paths. Two backends booting together on an empty database both come up and the migrations apply once; two worker processes draining one queue run every turn exactly once; a turn whose worker died is requeued; concurrent appends to one research log don't collide.
+- `npm run test:agent`: the full clarification loop through the backend's HTTP app, its worker and a real MCP client. `start_clarification` and `reply_to_research` return in under a second while the (deliberately slow) model works; `wait_for_research` returns the questions and then the report. It also checks the trace, evidence, statuses, the round limit and user isolation.
+- `npm run smoke` checks the auth flow end to end against a running backend (set `PORT` for a slot): over MCP (header, case-insensitive names, argument, header beats argument, no identity) and over the REST API (signed-out 401, bad usernames, login reaches the MCP user's account, the one-click link, redirects never leave the site, forged cookies, logout).
+- `npm run seed:demo` adds a demo clarification for user `demo` and prints its sign-in link. It refuses non-loopback databases.
 
 ## MCP Inspector
 
@@ -172,7 +221,7 @@ The server speaks the 2026-07-28 MCP spec. It also has `legacy: 'stateless'` tur
 From the command line:
 
 ```sh
-npx @modelcontextprotocol/inspector --cli http://127.0.0.1:4111/api/mcp/bridge/mcp \
+npx @modelcontextprotocol/inspector --cli http://127.0.0.1:4111/mcp \
   --transport http --method tools/call --tool-name whoami --tool-arg username=alice
 ```
 
@@ -187,43 +236,50 @@ Run `npx @modelcontextprotocol/inspector` on the box, then open the printed URL,
 ## Layout
 
 ```
-src/mastra/
-  index.ts            Mastra instance: MCP server, X-Username mapping, dashboard routes
-  db.ts               SQLite connection, tables and user-scoped queries
-  identity.ts         resolves the caller from the header or argument; dashboard links
-  session.ts          signed session cookies
-  agent/              research agent, its skills, tools and turn runner
-  evidence-route.ts   POST /evidence for the CLI
-  dashboard/          /login, /logout, /dashboard pages, research trace view
-  mcp/bridge.ts       MCPServer that exposes only the listed tools
-  tools/              whoami and the clarification tools
+src/
+  server.ts           the backend: migrate, start the turn worker, serve
+  worker.ts           claims and runs queued research turns
+  config.ts           PORT, PUBLIC_URL, dashboard and evidence links
+  api/                Hono app: /health, /mcp, /api/v1 routes, session cookies
+  mcp/                MCP server, its task-shaped tools, X-Username identity
+  domain/             the domain layer: schema, client, migrations, users, clarifications, research, turns
+  shared/             wire contracts (api.ts) and names (vocabulary.ts), shared with the frontend
+  mastra/             Mastra instance for Studio; agent/: research agent, skills, tools, turn runner
+web/                  the frontend: index.html, src/app.ts (bundled to dist/app.js), serve.mjs
+drizzle/              generated, committed migrations
+docker-compose.yml    local Postgres
 .claude-plugin/       marketplace.json
 plugin/               the Claude Code plugin: plugin.json, .mcp.json, skills/clarify, agents/clarifier.md, bin/writing-chat
-scripts/              smoke test, agent loop test with a fake model, demo seed
-data/app.db         the database (git-ignored)
+scripts/              tests, smoke test, demo seed, dev runner, db:reset
 ```
 
 ## Production
 
-Production runs on the shared pdev apps host behind Caddy, at `https://mcp.writing.52-8-99-85.sslip.io/mcp` (the older `https://mcp.52-8-99-85.sslip.io/mcp` still works). Its admin dashboard (Mastra Studio) is at `https://dashboard.writing.52-8-99-85.sslip.io/`, with no login. The manual **Release** workflow deploys both. `pdev-app.json` tells the host how to build, run and publish the server. See [infra/README.md](infra/README.md).
+Production runs on the shared pdev apps host behind Caddy, as three servers of one build (see [infra/README.md](infra/README.md)):
+
+- MCP: `https://mcp.writing.52-8-99-85.sslip.io/mcp` (the older `https://mcp.52-8-99-85.sslip.io/mcp` still works).
+- Dashboard: `https://web.writing.52-8-99-85.sslip.io/`, with `/api/*` on the same hostname going to the backend.
+- Mastra Studio: `https://dashboard.writing.52-8-99-85.sslip.io/`, with no login.
+
+The manual **Release** workflow deploys them. `pdev-app.json` tells the host how to build, run and publish each server. The database is RDS `writing`; the backend migrates it on boot.
 
 ## Not done yet
 
 - Real auth: usernames identify people but aren't verified, so the public `/mcp` endpoint is still effectively unauthenticated. Next: OAuth per the MCP authorization spec.
-- Production routes only `/mcp` and `/health` on the MCP host, so `/login` and `/dashboard` are reachable only through the dashboard host, where Mastra Studio also lives. Give them a route of their own before sharing sign-in links.
-- Production storage: the server writes SQLite under `data/`. On the host, set `DATA_DIR` (or `DATABASE_URL`) to a path that survives deploys, or move to the Postgres database the deploy already provides.
-- A run with a real model: the agent loop is only tested with a scripted fake model so far.
+- A run with a real model in production: the agent loop is tested with a scripted fake model; `npm run check:turn` times a real turn locally.
 - Research runs per field (the schema allows it).
+- MCP progress notifications while `wait_for_research` waits.
 
 ## Worktree slots
 
-Each slot is a git worktree with its own Mastra server, so its own studio and MCP endpoint. Slot N listens on port 4120+N, so slot-1's endpoint is `http://127.0.0.1:4121/api/mcp/bridge/mcp`. Slots open as native Herdr worktrees under this checkout's workspace.
+Each slot is a git worktree with its own backend, frontend and database. Slot N serves its dashboard on port 4120+N and its backend on 4170+N, so slot-1's MCP endpoint is `http://127.0.0.1:4171/mcp`. Its database is `writing_slotN` in the main checkout's Postgres container: `bin/create_worktree.sh` creates it and writes the slot's `.env` (its `POSTGRES_URL`, plus the main checkout's other keys) and a gitignored `CLAUDE.local.md`; `bin/delete_worktree.sh` drops it. Each slot's database migrates on its own, so slots can sit at different migrations. Slots open as native Herdr worktrees under this checkout's workspace.
 
 ```sh
 pdev ga create slot-1        # from the Mac: worktree, dependencies, Herdr layout, server
 pdev ga browser slot-1       # open slot-1's studio in a testing Chrome on the Mac
 pdev ga status               # list slots and whether their servers are up
 bin/list_worktrees.sh        # the same, on the VM
+bin/delete_worktree.sh slot-1   # stop it, drop writing_slot1, remove the worktree
 ```
 
 `pdev ga` runs the scripts in `bin/`. Worktrees live in `~/code/writing-worktrees`.
