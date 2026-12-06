@@ -8,8 +8,8 @@ import { WrElement, define, esc, reducedMotion } from '../loop/element';
 
 export type SparkData = { label: string; points: { x: string; y: number; note?: string }[]; format: 'pct' | 'num' };
 
-const W = 260;
-const H = 70;
+const W = 420;
+const H = 84;
 const PAD = 8;
 
 class SparkChart extends WrElement<SparkData> {
@@ -27,7 +27,7 @@ class SparkChart extends WrElement<SparkData> {
       .line { fill: none; stroke: var(--_accent); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; stroke-dasharray: 1000; animation: draw 1.4s ease-out both; }
       .dot { fill: var(--_panel); stroke: var(--_accent); stroke-width: 2; }
       .dot.last { fill: var(--_accent); }
-      .x { font-size: 10.5px; fill: var(--_muted); text-anchor: middle; font-family: var(--_mono); }
+      .x { font-size: 11px; fill: var(--_muted); text-anchor: middle; font-family: var(--_mono); }
       @keyframes draw { from { stroke-dashoffset: 1000; } to { stroke-dashoffset: 0; } }
       .still .line { animation: none; stroke-dasharray: none; }
       .empty { color: var(--_muted); font-size: 13px; }
@@ -49,7 +49,7 @@ class SparkChart extends WrElement<SparkData> {
     const deltaTxt = d.format === 'pct' ? `${diff >= 0 ? '+' : ''}${Math.round(diff * 100)} pts` : `${diff >= 0 ? '+' : ''}${diff.toFixed(2)}`;
     const dots = d.points
       .map(
-        (p, i) => `<circle class="dot ${i === d.points.length - 1 ? 'last' : ''}" cx="${xOf(i).toFixed(1)}" cy="${yOf(p.y).toFixed(1)}" r="3.5"><title>${esc(p.x)}: ${f(p.y)}${p.note ? ` (${esc(p.note)})` : ''}</title></circle>
+        (p, i) => `<circle class="dot ${i === d.points.length - 1 ? 'last' : ''}" cx="${xOf(i).toFixed(1)}" cy="${yOf(p.y).toFixed(1)}" r="4"><title>${esc(p.x)}: ${f(p.y)}${p.note ? ` (${esc(p.note)})` : ''}</title></circle>
           <text class="x" x="${xOf(i).toFixed(1)}" y="${H + 12}">${esc(p.x)}</text>`,
       )
       .join('');
