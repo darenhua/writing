@@ -186,3 +186,4 @@ export const researchTurns = pgTable(
     check('research_turns_status_check', oneOf(t.status, TURN_STATUSES)),
   ],
 );
+export * from './schema-learning';
