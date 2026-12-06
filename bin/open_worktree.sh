@@ -1,5 +1,5 @@
 #!/bin/bash
-# open_worktree.sh <name> — opens the worktree's studio in a VM Chrome on the VM desktop,
+# open_worktree.sh <name> — opens the worktree's dashboard in a VM Chrome on the VM desktop,
 # with its own profile and debug port (for agents). From the Mac use: pdev ga browser <name>.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/worktree-lib.sh"
