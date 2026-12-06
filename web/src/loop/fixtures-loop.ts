@@ -196,17 +196,23 @@ const DAREN: World = {
   userTerms: [],
   principles: [
     { ...BASE.brevity, question: { type: 'choice', instructions: 'Which candidate says it in the fewest words without losing meaning?' }, threshold: 0.7, weight: 3, overrides: true,
-      examples: [{ before: 'We built a tool that is able to help people to find out about their sleep patterns.', after: 'It shows people their sleep patterns.', edit_id: 31 }] },
+      examples: [
+        { before: 'Driftwell offers comprehensive sleep analysis and personalized coaching features.', after: 'Driftwell tracks your sleep and tells you one thing to fix.', note: 'swap #12, batch 3' },
+        { before: 'We built a tool that is able to help people to find out about their sleep patterns.', after: 'It shows people their sleep patterns.', edit_id: 31 },
+      ] },
     { ...BASE.plain_words, threshold: 0.7, weight: 2, overrides: true,
-      examples: [{ before: 'Users can utilize the app to monitor sleep.', after: 'People use the app to track sleep.', edit_id: 22 }] },
+      examples: [
+        { before: 'Users can utilize the app to monitor sleep.', after: 'People use the app to track sleep.', edit_id: 22 },
+        { before: 'Driftwell leverages passive sensing to deliver actionable insights.', after: 'Driftwell uses your phone to tell you what to change.', edit_id: 32 },
+      ] },
     { ...BASE.on_point, weight: 1.5, overrides: true },
     BASE.no_unsupported_claims,
   ],
   versions: [
-    { version: 1, status: 'retired', by: 'seed', at: ts(18, 9, 0), batch: null, pass: 0.58, evals: 12, score: 0.52, sentences: 14 },
-    { version: 2, status: 'retired', by: 'reflector', at: ts(22, 16, 40), batch: 3, pass: 0.67, evals: 15, score: 0.61, sentences: 22 },
+    { version: 1, status: 'retired', by: 'seed', at: ts(18, 9, 0), batch: null, pass: 0.54, evals: 12, score: 0.52, sentences: 14 },
+    { version: 2, status: 'retired', by: 'reflector', at: ts(22, 16, 40), batch: 3, pass: 0.62, evals: 13, score: 0.61, sentences: 22 },
     { version: 3, status: 'retired', by: 'reflector', at: ts(27, 11, 5), batch: 5, pass: 0.75, evals: 20, score: 0.7, sentences: 31 },
-    { version: 4, status: 'active', by: 'reflector', at: ts(33, 15, 12), batch: 7, pass: 0.86, evals: 22, score: 0.81, sentences: 18 },
+    { version: 4, status: 'active', by: 'reflector', at: ts(33, 15, 12), batch: 7, pass: 0.91, evals: 22, score: 0.81, sentences: 18 },
   ],
   generations: [
     { id: 401, field: 'solution', version: 4, at: ts(34, 10, 2), slots: [
@@ -269,18 +275,20 @@ const DAREN: World = {
         [['The user’s primary objective is to achieve consistently restorative sleep while minimizing disruption to their established daily routine.', 0.88, 'formal'],
          ['They want to wake up rested without overhauling their routine.', 0.9, 'plain'],
          ['Better sleep, easily.', 0.4, 'slogan']],
-        [['They want to wake up rested without changing much.', 0.86],
-         ['They want to wake rested without a new routine.', 0.92]],
+        [['They want to wake up rested and keep their routine.', 0.88],
+         ['They want to wake up rested without a whole new routine.', 0.9]],
+        [['They want to wake up rested and keep their usual routine.', 0.9],
+         ['Rested mornings, same routine.', 0.3]],
       ] },
     ] },
     { id: 392, field: 'subproblems', version: 3, at: ts(29, 14, 21), slots: [
       { question: 'What gets in the way?', point: 'Phone-only tracking is noisy when a partner or pet shares the bed.', iters: [
         [['Accuracy may be compromised in multi-occupant sleeping environments where movement from partners or pets introduces signal noise.', 0.86, 'technical'],
          ['Phone tracking gets noisy when a partner or pet shares the bed.', 0.9, 'plain']],
-        [['A partner or pet in the bed confuses phone tracking.', 0.88],
-         ['Tracking is noisy when someone else shares the bed.', 0.82]],
-        [['A partner or pet in bed confuses phone tracking.', 0.92],
-         ['Shared beds add noise.', 0.4]],
+        [['A partner or pet in the bed confuses the phone tracking.', 0.88],
+         ['Tracking gets noisy when someone else shares the bed with you.', 0.82]],
+        [['A partner or pet in the bed confuses the tracking.', 0.9],
+         ['Shared beds add noise.', 0.35]],
       ] },
     ] },
   ],
@@ -300,14 +308,14 @@ const DAREN: World = {
       summary: 'One swap: the user picked the shorter, concrete mirror. Raised brevity’s weight from 1 to 2.',
       inferences: [{ signal: 12, worse: '“Comprehensive sleep analysis and personalized coaching features” lists features in brochure words.', better: 'Says the two things it does in nine plain words.', keys: ['brevity', 'plain_words'], confidence: 0.81 }],
       newEvals: [{ key: 'brevity', preferred: 'Driftwell tracks your sleep and tells you one thing to fix.', rejected: 'Driftwell offers comprehensive sleep analysis and personalized coaching features.', context: 'solution: what Driftwell does' }],
-      rounds: [{ by: { brevity: [5, 6, 4], plain_words: [3, 4, 3], on_point: [2, 3, 2] } }],
+      rounds: [{ by: { brevity: [4, 6, 3], plain_words: [2, 4, 2], on_point: [2, 3, 2] } }],
       diff: ' principles.brevity.weight: 1 → 2\n+principles.brevity.examples[0]: "comprehensive sleep analysis…" → "tracks your sleep and tells you one thing to fix"',
       rationale: 'Brevity decided the swap; weighting it up makes Jev prefer the short mirror without touching the other principles.' },
     { id: 5, status: 'merged', base: 2, merged: 3, requested: ts(27, 10, 0), finished: ts(27, 11, 5),
       summary: 'One edit replaced “utilize … monitor” with “use … track”. Plain words now overrides the base with a higher bar.',
       inferences: [{ signal: 22, worse: '“Utilize” and “monitor” are formal stand-ins for “use” and “track”.', better: 'Same meaning in the words people say out loud.', keys: ['plain_words'], confidence: 0.9 }],
       newEvals: [{ key: 'plain_words', preferred: 'People use the app to track sleep.', rejected: 'Users can utilize the app to monitor sleep.', context: 'solution: how people use the app' }],
-      rounds: [{ by: { brevity: [7, 8, 7], plain_words: [5, 6, 3], on_point: [3, 4, 3], no_unsupported_claims: [2, 2, 2] } }],
+      rounds: [{ by: { brevity: [6, 8, 6], plain_words: [4, 6, 2], on_point: [3, 4, 3], no_unsupported_claims: [2, 2, 2] } }],
       diff: '+principles.plain_words.overrides: true\n principles.plain_words.threshold: 0.60 → 0.70\n principles.plain_words.weight: 1 → 2\n+principles.plain_words.examples[0]: "utilize the app to monitor" → "use the app to track"',
       rationale: 'The user rejects formal verbs even when the sentence is already short, so plain words needs its own weight.' },
     { id: 6, status: 'abandoned', base: 3, merged: null, requested: ts(30, 13, 0), finished: ts(30, 13, 48),
@@ -315,9 +323,9 @@ const DAREN: World = {
       inferences: [{ signal: 27, worse: 'States the noise without saying why a partner causes it.', better: 'Adds the cause: their movement looks like yours.', keys: ['on_point', 'brevity'], confidence: 0.46 }],
       newEvals: [{ key: 'on_point', preferred: 'Phone tracking gets noisy when a partner or pet shares the bed, because their movement looks like yours.', rejected: 'Phone tracking gets noisy when a partner or pet shares the bed.', context: 'subproblems: shared beds' }],
       rounds: [
-        { by: { brevity: [7, 10, 9], plain_words: [5, 5, 5], on_point: [4, 4, 3], no_unsupported_claims: [1, 1, 1] } },
-        { by: { brevity: [8, 10, 9], plain_words: [5, 5, 5], on_point: [4, 4, 3], no_unsupported_claims: [1, 1, 1] } },
-        { by: { brevity: [8, 10, 9], plain_words: [5, 5, 5], on_point: [3, 4, 3], no_unsupported_claims: [1, 1, 1] } },
+        { by: { brevity: [6, 10, 8], plain_words: [4, 5, 4], on_point: [4, 4, 2], no_unsupported_claims: [1, 1, 1] } },
+        { by: { brevity: [7, 10, 8], plain_words: [4, 5, 4], on_point: [4, 4, 2], no_unsupported_claims: [1, 1, 1] } },
+        { by: { brevity: [7, 10, 8], plain_words: [5, 5, 4], on_point: [4, 4, 2], no_unsupported_claims: [1, 1, 1] } },
       ],
       diff: ' principles.brevity.weight: 3 → 1.5\n principles.on_point.question:\n- Which candidate states the point most directly?\n+ Which candidate states the point and its cause?',
       rationale: 'One edit asked for a cause; lowering brevity was the cheapest way to let Jev prefer it.' },
@@ -334,8 +342,8 @@ const DAREN: World = {
         { key: 'on_point', preferred: 'Each morning it suggests one thing to change that night.', rejected: 'It provides insights and tips to help improve your sleep over time.', context: 'solution: the morning suggestion' },
       ],
       rounds: [
-        { by: { brevity: [9, 10, 6], plain_words: [5, 6, 6], on_point: [3, 4, 2], no_unsupported_claims: [2, 2, 2] } },
-        { by: { brevity: [9, 10, 6], plain_words: [6, 6, 6], on_point: [3, 4, 2], no_unsupported_claims: [1, 2, 1] } },
+        { by: { brevity: [6, 6, 2], plain_words: [10, 12, 11], on_point: [1, 2, 1], no_unsupported_claims: [2, 2, 2] } },
+        { by: { brevity: [6, 6, 2], plain_words: [11, 12, 11], on_point: [1, 2, 1], no_unsupported_claims: [2, 2, 2] } },
       ],
       diff: ' principles.brevity.question:\n- Which candidate is more concise?\n+ Which candidate says it in the fewest words without losing meaning?\n principles.brevity.threshold: 0.65 → 0.70\n principles.brevity.weight: 2 → 3\n+principles.brevity.examples[1]: "We built a tool that is able to help people…" → "It shows people their sleep patterns."\n+principles.plain_words.examples[1]: "leverages passive sensing to deliver actionable insights" → "uses your phone to tell you what to change"',
       rationale: 'All three signals cut words or swap vendor words for plain ones. Rewording brevity’s question captures “without losing meaning”, so Jev stops preferring fragments.' },
@@ -347,14 +355,18 @@ const ALEX: World = {
   brevityCenter: 22,
   userTerms: ['night-shift nurse', 'rota', 'sleep debt', 'wake-up', 'run of nights'],
   principles: [
-    pr('concrete_numbers', 'preference', 'Put a number on it when the evidence has one.', 'Which candidate gives the most specific figure the evidence supports?', 0.7, 3),
-    pr('mirror_terms', 'preference', 'Use the user’s own words: night-shift nurses, rota, sleep debt, wake-ups.', 'Which candidate uses the words the user used?', 0.45, 2),
+    { ...pr('concrete_numbers', 'preference', 'Put a number on it when the evidence has one.', 'Which candidate gives the most specific figure the evidence supports?', 0.7, 3),
+      examples: [
+        { before: 'It helps nurses sleep more after night shifts.', after: 'It gets nurses 90 more minutes of sleep after a night shift.', edit_id: 63 },
+        { before: 'Daytime sleep is interrupted frequently.', after: 'Daytime sleep after nights has 3 or 4 wake-ups.', edit_id: 64 },
+      ] },
+    pr('mirror_terms', 'preference', 'Use the user’s own words: night-shift nurses, rota, sleep debt, wake-ups.', 'Which candidate uses the words the user used?', 0.5, 2),
     BASE.on_point,
     BASE.brevity,
     BASE.no_unsupported_claims,
   ],
   versions: [
-    { version: 1, status: 'retired', by: 'seed', at: ts(19, 10, 0), batch: null, pass: 0.55, evals: 11, score: 0.48, sentences: 12 },
+    { version: 1, status: 'retired', by: 'seed', at: ts(19, 10, 0), batch: null, pass: 0.5, evals: 13, score: 0.48, sentences: 12 },
     { version: 2, status: 'retired', by: 'reflector', at: ts(23, 13, 20), batch: 11, pass: 0.64, evals: 14, score: 0.57, sentences: 19 },
     { version: 3, status: 'retired', by: 'reflector', at: ts(28, 16, 2), batch: 12, pass: 0.72, evals: 18, score: 0.66, sentences: 27 },
     { version: 4, status: 'active', by: 'reflector', at: ts(33, 12, 45), batch: 15, pass: 0.81, evals: 21, score: 0.76, sentences: 16 },
@@ -377,7 +389,7 @@ const ALEX: World = {
          ['It counts your wake-ups each night using the phone on your nightstand.', 0.9, 'plain'],
          ['It notices when your sleep is disturbed.', 0.6, 'soft']],
         [['It counts wake-ups each night, like the 4 a night the nurses told us about, from the phone alone.', 0.86],
-         ['It counts every wake-up from the phone’s sensors, about 3 to 5 on a day after nights.', 0.9]],
+         ['It counts every wake-up from the phone’s sensors, about 3 to 5 in a day sleep after a run of nights.', 0.9]],
       ] },
     ] },
     { id: 502, field: 'problem', version: 4, at: ts(34, 9, 13), slots: [
@@ -385,12 +397,9 @@ const ALEX: World = {
         [['Shift workers often suffer from poor sleep because conventional sleep hygiene guidance is designed for people with regular schedules.', 0.84, 'general'],
          ['Sleep apps assume a 9-to-5, so night-shift nurses get advice they can’t follow.', 0.88, 'the user'],
          ['Healthcare workers face a sleep crisis.', 0.42, 'headline']],
-        [['Night-shift nurses build up sleep debt because sleep apps assume a 9-to-5.', 0.9],
-         ['On a rota of 3 night shifts a week, nurses build 10 hours of sleep debt that 9-to-5 advice ignores.', 0.9],
+        [['Night-shift nurses build up sleep debt because sleep apps assume a 9-to-5.', 0.55],
+         ['Night-shift nurses on 3 nights a week build about 10 hours of sleep debt, and 9-to-5 sleep apps don’t help.', 0.94],
          ['Sleep apps tell night-shift nurses to sleep at 11 p.m., which their rota rules out.', 0.86]],
-        [['Night-shift nurses on 3 nights a week build about 10 hours of sleep debt, and 9-to-5 sleep apps don’t help.', 0.94],
-         ['Nurses on 3 night shifts a week carry 10 hours of sleep debt; apps built for a 9-to-5 ignore it.', 0.9],
-         ['Night-shift nurses lose 10 hours of sleep a week.', 0.78]],
       ] },
       { question: 'What problem does it solve?', point: 'Nurses don’t know how much rest they need before a run of nights.', iters: [
         [['Nurses are uncertain about optimal pre-shift rest duration.', 0.82, 'formal'],
@@ -420,7 +429,7 @@ const ALEX: World = {
         [['To maintain adequate rest during periods of night work.', 0.8, 'formal'],
          ['They want to stop sleep debt piling up across a run of nights.', 0.9, 'their words'],
          ['To feel less tired.', 0.5, 'feeling']],
-        [['They want to keep sleep debt under 5 hours across a run of 3 nights.', 0.93],
+        [['They want sleep debt to stop piling up over a run of nights on the rota.', 0.9],
          ['They want sleep debt to stop piling up over a run of nights.', 0.88]],
       ] },
     ] },
@@ -431,7 +440,7 @@ const ALEX: World = {
         [['After a night shift, daytime noise cuts sleep to about 4 hours.', 0.88],
          ['Daytime sleep after nights gets broken by wake-ups from noise and light.', 0.88]],
         [['After a night shift, noise and light cause 3 or 4 wake-ups and cut sleep to about 4 hours.', 0.93],
-         ['Daytime sleep after nights averages 4 hours with 3 wake-ups.', 0.88]],
+         ['Daytime sleep after a run of nights averages 4 hours with 3 wake-ups.', 0.88]],
       ] },
     ] },
   ],
@@ -451,7 +460,7 @@ const ALEX: World = {
       summary: 'One edit replaced “often suffer” with a figure. Added a concrete-numbers principle to the user’s overlay.',
       inferences: [{ signal: 51, worse: '“Often suffer from poor sleep” gives no size to the problem.', better: '“About 10 hours a week” is the figure from the interview notes.', keys: ['concrete_numbers'], confidence: 0.9 }],
       newEvals: [{ key: 'concrete_numbers', preferred: 'Night-shift nurses lose about 10 hours of sleep a week.', rejected: 'Shift workers often suffer from poor sleep.', context: 'problem: how big it is' }],
-      rounds: [{ by: { concrete_numbers: [3, 3, 0], on_point: [3, 4, 3], brevity: [5, 7, 5] } }],
+      rounds: [{ by: { concrete_numbers: [2, 3, 0], on_point: [3, 4, 3], brevity: [4, 7, 4] } }],
       diff: '+principles.concrete_numbers: "Put a number on it when the evidence has one." (choice, threshold 0.70, weight 2)',
       rationale: 'No base principle asks for figures; the user wants one wherever the evidence has it.' },
     { id: 12, status: 'merged', base: 2, merged: 3, requested: ts(28, 15, 0), finished: ts(28, 16, 2),
@@ -464,16 +473,16 @@ const ALEX: World = {
         { key: 'mirror_terms', preferred: 'Night-shift nurses on a rotating rota.', rejected: 'Healthcare workers with irregular schedules.', context: 'ideal_user: who' },
         { key: 'mirror_terms', preferred: 'Their rota leaves them with sleep debt by the third night.', rejected: 'Their schedule makes sleep hard.', context: 'problem: when it bites' },
       ],
-      rounds: [{ by: { concrete_numbers: [4, 5, 4], mirror_terms: [2, 2, 0], on_point: [4, 5, 4], brevity: [5, 6, 5] } }],
-      diff: '+principles.mirror_terms: "Use the user’s own words: night-shift nurses, rota, sleep debt, wake-ups." (choice, threshold 0.45, weight 2)',
+      rounds: [{ by: { concrete_numbers: [3, 5, 3], mirror_terms: [2, 2, 0], on_point: [4, 5, 4], brevity: [4, 6, 4] } }],
+      diff: '+principles.mirror_terms: "Use the user’s own words: night-shift nurses, rota, sleep debt, wake-ups." (choice, threshold 0.50, weight 2)',
       rationale: 'The user rewrites our category nouns into theirs every time.' },
     { id: 14, status: 'abandoned', base: 3, merged: null, requested: ts(31, 10, 0), finished: ts(31, 10, 51),
-      summary: 'One edit shortened a sentence. The candidate raised brevity’s weight, and concrete numbers dropped 8 points in round 1 and 6 in round 2. Abandoned; the signal returns to pending.',
+      summary: 'One edit shortened a sentence. The candidate raised brevity’s weight, and concrete numbers dropped 14 points in both rounds. Abandoned; the signal returns to pending.',
       inferences: [{ signal: 60, worse: 'Two clauses where one carried the point.', better: 'Shorter, but it also dropped “sleep debt”.', keys: ['brevity'], confidence: 0.41 }],
       newEvals: [{ key: 'brevity', preferred: 'Driftwell plans sleep around your rota.', rejected: 'Driftwell plans sleep around your rota and tracks weekly sleep debt.', context: 'solution: what it does' }],
       rounds: [
-        { by: { concrete_numbers: [8, 13, 9], mirror_terms: [4, 4, 4], on_point: [4, 5, 4], brevity: [6, 7, 5] } },
-        { by: { concrete_numbers: [9, 14, 10], mirror_terms: [4, 4, 4], on_point: [4, 5, 4], brevity: [6, 7, 5] } },
+        { by: { concrete_numbers: [5, 7, 6], mirror_terms: [2, 3, 2], on_point: [3, 4, 3], brevity: [5, 5, 3] } },
+        { by: { concrete_numbers: [5, 7, 6], mirror_terms: [2, 3, 2], on_point: [4, 4, 3], brevity: [5, 5, 3] } },
       ],
       diff: ' principles.brevity.weight: 1 → 2.5\n principles.brevity.threshold: 0.50 → 0.65',
       rationale: 'One edit cut words; weighting brevity up was the direct fix.' },
@@ -569,18 +578,18 @@ function gateFor(b: BatchSpec): BatchDetail['gate'] {
   if (!last || (b.status !== 'merged' && b.status !== 'abandoned')) return null;
   const candidate = report(last.by, 'candidate');
   const baseline = report(last.by, 'baseline');
+  // Same wording and "ok   " / "FAIL " prefixes as decideGate in src/evals/gate.ts.
   const reasons: string[] = [];
+  reasons.push(`${candidate.pass_rate >= baseline.pass_rate ? 'ok  ' : 'FAIL'} pass rate ${pct(candidate.pass_rate)} vs baseline ${pct(baseline.pass_rate)}`);
+  const drops = Object.entries(last.by)
+    .filter(([, [c, t, base]]) => ((base - c) / t) * 100 > GATE.maxPrincipleDropPts)
+    .map(([key, [c, t, base]]) => `${key} ${pct(base / t)} → ${pct(c / t)}`);
   reasons.push(
-    candidate.pass_rate >= baseline.pass_rate
-      ? `Pass rate ${pct(candidate.pass_rate)} ≥ baseline ${pct(baseline.pass_rate)}`
-      : `Pass rate ${pct(candidate.pass_rate)} < baseline ${pct(baseline.pass_rate)}`,
+    drops.length
+      ? `FAIL principles dropped more than ${GATE.maxPrincipleDropPts} pts: ${drops.join(', ')}`
+      : `ok   no principle dropped more than ${GATE.maxPrincipleDropPts} pts`,
   );
-  for (const [key, [c, t, base]] of Object.entries(last.by)) {
-    const drop = Math.round(((base - c) / t) * 100);
-    if (drop > GATE.maxPrincipleDropPts) reasons.push(`${key} drops ${drop} pts (max ${GATE.maxPrincipleDropPts})`);
-  }
-  if (reasons.length === 1) reasons.push(`No principle drops more than ${GATE.maxPrincipleDropPts} pts`);
-  reasons.push(b.newEvals.length ? `New evals: ${b.newEvals.length} of ${b.newEvals.length} pass` : 'No new evals');
+  reasons.push(`ok   ${b.newEvals.length} new eval(s) pass on the candidate`);
   return { merge: b.status === 'merged', reasons, candidate, baseline };
 }
 
@@ -707,11 +716,12 @@ function buildLoop(w: World): LoopView {
   const open = w.batches.find((b) => b.status === 'running' || b.status === 'queued');
   const latest = w.batches.at(-1)!;
   const suite = buildEvals(w);
-  const flagged = gens.reduce((n, g) => n + g.slots.filter((s) => s.flagged).length, 0);
-  const meanScore = round2(gens.flatMap((g) => g.slots.map((s) => s.final_score)).reduce((a, b) => a + b, 0) / gens.reduce((n, g) => n + g.slots.length, 0));
+  const activeSlots = gens.filter((g) => g.playbook_version === active.version).flatMap((g) => g.slots);
+  const meanScore = round2(activeSlots.reduce((a, s) => a + s.final_score, 0) / Math.max(1, activeSlots.length));
+  const flagged = activeSlots.filter((s) => s.flagged).length;
   const head: Record<LoopStageKey, Omit<LoopStageSummary, 'key' | 'label'>> = {
     policy: { count: w.versions.length, headline: `v${active.version} active`, status: 'active' },
-    rollout: { count: gens.length, headline: `mean score ${meanScore}${flagged ? `, ${flagged} flagged` : ''}`, status: flagged ? 'attention' : 'active' },
+    rollout: { count: gens.length, headline: `v${active.version} mean score ${meanScore}${flagged ? `, ${flagged} flagged` : ''}`, status: flagged ? 'attention' : 'active' },
     reward: { count: judgementCount, headline: `${pct(judgedPass)} of judgements pass`, status: 'idle' },
     feedback: { count: unreflected, headline: unreflected ? `${unreflected} unreflected` : 'all reflected', status: unreflected && !open ? 'attention' : 'idle' },
     update: { count: w.batches.length, headline: open ? `batch ${open.id} ${open.status}` : `batch ${latest.id} ${latest.status}${latest.merged ? ` → v${latest.merged}` : ''}`, status: open ? 'active' : 'idle' },
@@ -721,7 +731,12 @@ function buildLoop(w: World): LoopView {
     user: w.name,
     stages: LOOP_STAGES.map((s) => ({ key: s.key, label: s.label, ...head[s.key] })),
     pass_rate_by_version: w.versions.map((v) => ({ version: v.version, pass_rate: v.pass, evals: v.evals })),
-    score_by_version: w.versions.map((v) => ({ version: v.version, mean_score: v.score, sentences: v.sentences })),
+    score_by_version: w.versions.map((v) => {
+      const slots = gens.filter((g) => g.playbook_version === v.version).flatMap((g) => g.slots);
+      return slots.length
+        ? { version: v.version, mean_score: round2(slots.reduce((a, s) => a + s.final_score, 0) / slots.length), sentences: slots.length }
+        : { version: v.version, mean_score: v.score, sentences: v.sentences };
+    }),
     latest_batch: buildBatch(w, latest),
   };
 }

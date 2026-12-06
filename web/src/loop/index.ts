@@ -40,7 +40,7 @@ const STAGE_NOTES: Record<LoopStageKey, string> = {
 };
 
 const PAGE_CSS = `
-  .wr-evals { width: min(1180px, calc(100vw - 32px)); margin-left: calc(50% - min(590px, 50vw - 16px)); }
+  .wr-evals { width: 100%; }
   .wr-evals .intro { color: #6b7280; font-size: 14px; margin: 6px 0 4px; max-width: 760px; }
   .wr-evals .hero { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr); gap: 20px; align-items: center; margin: 4px 0 18px; }
   .wr-evals .side { display: grid; gap: 12px; }
@@ -78,6 +78,10 @@ export function mountEvalsPage(el: HTMLElement, source: LoopSource = loopFixture
     style.textContent = PAGE_CSS;
     document.head.appendChild(style);
   }
+  // The loop needs more width than the shell's text column; widen our <main> while mounted.
+  const main = el.closest('main');
+  const prevMax = main?.style.maxWidth ?? '';
+  if (main) main.style.maxWidth = '1240px';
   el.innerHTML = `<div class="wr-evals">
     <wr-loop-toolbar></wr-loop-toolbar>
     <p class="intro">Every report sentence is a rollout of your playbook. Jev scores it, your edits are the feedback,
@@ -115,7 +119,10 @@ export function mountEvalsPage(el: HTMLElement, source: LoopSource = loopFixture
       return;
     }
     const q = new URLSearchParams(location.search);
-    toolbar.data = { user: loop.user, users: source.users ?? null, mode: sourceMode(source), switcher: !!source.users || q.has('user') };
+    const mode = sourceMode(source);
+    // B8's `learning` has no user list; in fixture mode offer the fixture worlds.
+    const users = source.users ?? (mode === 'fixtures' ? loopFixtures.users : null);
+    toolbar.data = { user: loop.user, users, mode, switcher: !!users || q.has('user') };
     passSpark.data = {
       label: 'Unit-eval pass rate by version',
       format: 'pct',
@@ -201,6 +208,7 @@ export function mountEvalsPage(el: HTMLElement, source: LoopSource = loopFixture
     el.removeEventListener('row-open', onRow);
     el.removeEventListener('batch-open', onBatch);
     el.removeEventListener('user-change', onUser);
+    if (main) main.style.maxWidth = prevMax;
     el.innerHTML = '';
   };
 }

@@ -29,8 +29,11 @@
     "test:gate": "tsx scripts/test-gate.ts",
     "eval": "tsx --env-file-if-exists=.env scripts/eval.ts",
     "reflect": "tsx --env-file-if-exists=.env scripts/reflect.ts",
-    "demo:write": "tsx --env-file-if-exists=.env scripts/demo-write.ts",
-    "seed:showcase-sql": "tsx scripts/showcase-sql.ts"
+    "demo:write": "tsx scripts/demo-write.ts",
+    "seed:showcase-sql": "tsx scripts/showcase-sql.ts",
+    "seed:learning": "tsx --env-file-if-exists=.env scripts/seed-learning-demo.ts",
+    "demo:loop": "tsx --env-file-if-exists=.env scripts/demo-loop.ts",
+    "seed:showcase": "tsx --env-file-if-exists=.env scripts/seed-showcase.ts"
   },
   "keywords": [],
   "author": "",

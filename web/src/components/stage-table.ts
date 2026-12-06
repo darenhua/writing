@@ -9,10 +9,12 @@ import { WrElement, define, esc } from '../loop/element';
 export type StageTableData = { table: StageTable; title: string; note?: string };
 
 const LONG = new Set(['before', 'after', 'candidate', 'preferred', 'rejected']);
+/** Boolean columns where true is the bad outcome (colored red). */
+const BAD_WHEN_TRUE = new Set(['flagged']);
 
 function cell(key: string, v: string | number | boolean | null) {
   if (v === null || v === undefined) return `<span class="nil">—</span>`;
-  if (typeof v === 'boolean') return `<span class="${v ? 'yes' : 'no'}">${v ? 'yes' : 'no'}</span>`;
+  if (typeof v === 'boolean') return `<span class="${v !== BAD_WHEN_TRUE.has(key) ? 'yes' : 'no'}">${v ? 'yes' : 'no'}</span>`;
   if (key === 'status') return `<span class="status s-${esc(v)}">${esc(v)}</span>`;
   if (key === 'created_at' || key === 'requested_at') return `<span class="ts">${esc(String(v).slice(5, 16))}</span>`;
   if (key === 'probability' && typeof v === 'number') return `<span class="num">${v.toFixed(2)}</span>`;

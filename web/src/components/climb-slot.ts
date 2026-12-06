@@ -161,11 +161,12 @@ class ClimbSlot extends WrElement<ClimbSlotData> {
     const d = this.data!;
     const f = this.root.querySelector('footer')!;
     const n = d.slot.iterations.length;
-    const stop = n < 3 ? `Stopped after ${n} attempt${n === 1 ? '' : 's'}: every principle cleared its threshold. ` : '';
+    const plural = `${n} attempt${n === 1 ? '' : 's'}`;
+    const stop = n >= 3 ? '' : d.slot.flagged ? `Stopped after ${plural}: the score stopped improving. ` : `Stopped after ${plural}: every principle cleared its threshold. `;
     const last = d.slot.iterations.flatMap((it) => it.variants).find((v) => v.text === d.slot.final_text);
     const under = last?.judgements.filter((j) => !j.passed).map((j) => j.principle_key) ?? [];
     f.innerHTML = d.slot.flagged
-      ? `${stop}<span class="flag">Flagged:</span> ${esc(under.join(', ') || 'a principle')} still under threshold after ${n} attempts.`
+      ? `${stop}<span class="flag">Flagged:</span> ${esc(under.join(', ') || 'a principle')} still under threshold after ${plural}.`
       : `${stop}<span class="ok">Accepted</span> at ${d.slot.final_score.toFixed(2)}.`;
     f.classList.add('on');
     this.emit('climb-done', { slot_index: d.slot.slot_index });
