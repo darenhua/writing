@@ -1,39 +1,20 @@
-import type {
-  ApiError,
-  ClarificationDetail,
-  ClarificationList,
-  Evidence,
-  MeResponse,
-  ResearchDetail,
-  ResearchEvent,
-  ResearchList,
-  ResearchRun,
-  User,
-} from '../../src/shared/api';
+import type { ClarificationDetail, Evidence, ResearchEvent, ResearchRun, User } from '../../src/shared/api';
 import { FIELDS, FIELD_LABELS, type Field } from '../../src/shared/vocabulary';
+import { mountEditor } from './editor';
+import { core, dataMode, learning, Unauthorized } from './learning/data';
+import { mountEvalsPage } from './loop/index';
 
 // The user dashboard: plain HTML, no colors, rendered in the browser from the
-// REST API (/api/v1). A sidebar links to Stories (clarifications) and Research
-// (research runs), plus Log in / Log out. Pages: /login, /stories,
-// /stories/<id>, /research, /research/<id>[?field=<field>]. Old /dashboard
-// links redirect. Each link is a full page load; there is no client-side router.
+// REST API (/api/v1) through learning/data.ts, which falls back to per-user
+// fixtures when there is no backend route (or ?data=fixtures). A sidebar links
+// to Stories (clarifications), Research (research runs) and Evals (the
+// learning loop, web/src/loop), plus Log in / Log out. Pages: /login,
+// /stories, /stories/<id> (with the sentence editor), /research,
+// /research/<id>[?field=<field>], /evals (also /dashboard/evals). Old
+// /dashboard links redirect. Each link is a full page load; there is no
+// client-side router.
 
 const app = document.getElementById('app')!;
-
-class Unauthorized extends Error {}
-
-async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`/api/v1${path}`, {
-    ...init,
-    headers: { 'content-type': 'application/json', ...init.headers },
-    credentials: 'same-origin',
-  });
-  if (res.status === 401) throw new Unauthorized();
-  if (res.status === 204) return undefined as T;
-  const body = await res.json().catch(() => ({ error: res.statusText }));
-  if (!res.ok) throw new Error((body as ApiError).error ?? res.statusText);
-  return body as T;
-}
 
 const esc = (v: unknown) =>
   String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -41,20 +22,33 @@ const esc = (v: unknown) =>
 const when = (ts: string) => `${esc(ts.slice(0, 16))} UTC`;
 const isField = (v: unknown): v is Field => typeof v === 'string' && (FIELDS as readonly string[]).includes(v);
 
-type Section = 'stories' | 'research' | null;
+type Section = 'stories' | 'research' | 'evals' | null;
+
+/** Keeps ?data= and ?user= on internal links, so a fixtures demo stays one. */
+function keepQ(path: string): string {
+  const q = new URLSearchParams(location.search);
+  const keep = ['data', 'user'].filter((k) => q.has(k)).map((k) => `${k}=${encodeURIComponent(q.get(k)!)}`);
+  if (!keep.length) return path;
+  return `${path}${path.includes('?') ? '&' : '?'}${keep.join('&')}`;
+}
 
 /** Renders a page inside the sidebar layout. Signed out, the sidebar offers Log in. */
 function render(title: string, body: string, opts: { user?: User | null; section?: Section } = {}) {
   document.title = title;
-  const link = (href: string, label: string, s: Section) => `<a href="${href}"${opts.section === s ? ' class="on"' : ''}>${label}</a>`;
+  const link = (href: string, label: string, s: Section) => `<a href="${keepQ(href)}"${opts.section === s ? ' class="on"' : ''}>${label}</a>`;
   const next = encodeURIComponent(location.pathname + location.search);
   const account = opts.user
     ? `<div class="who">${esc(opts.user.username)}</div><button id="logout">Log out</button>`
     : `<a class="login" href="/login?next=${next}">Log in</a>`;
-  app.innerHTML = `<div class="layout"><nav>${link('/stories', 'Stories', 'stories')}${link('/research', 'Research', 'research')}${account}</nav>
+  const badge = dataMode() === 'fixtures' ? '<div class="badge" title="No backend route: per-user dummy data">data: fixtures</div>' : '';
+  app.innerHTML = `<div class="layout"><nav>${link('/stories', 'Stories', 'stories')}${link('/research', 'Research', 'research')}${link(
+    '/evals',
+    'Evals',
+    'evals',
+  )}${account}${badge}</nav>
     <main>${body}</main></div>`;
   document.getElementById('logout')?.addEventListener('click', async () => {
-    await api('/logout', { method: 'POST' });
+    await core.logout();
     location.href = '/login';
   });
 }
@@ -62,7 +56,7 @@ function render(title: string, body: string, opts: { user?: User | null; section
 // ---------- login ----------
 
 function safeNext(next: string | null) {
-  return next && /^\/(stories|research)(\/\d+)?(\?field=[a-z_]+)?$/.test(next) ? next : '/stories';
+  return next && /^\/(stories|research|evals)(\/\d+)?(\?field=[a-z_]+)?$/.test(next) ? next : '/stories';
 }
 
 /** Just one input: type a username and press Enter. */
@@ -76,7 +70,7 @@ function loginPage(next: string, error = '', username = '') {
     e.preventDefault();
     const username = String(new FormData(e.target as HTMLFormElement).get('username') ?? '').trim();
     try {
-      await api<MeResponse>('/login', { method: 'POST', body: JSON.stringify({ username }) });
+      await core.login(username);
       location.href = next;
     } catch (err) {
       loginPage(next, err instanceof Error ? err.message : String(err), username);
@@ -87,15 +81,12 @@ function loginPage(next: string, error = '', username = '') {
 // ---------- stories ----------
 
 async function storiesPage() {
-  const [{ user }, { clarifications }, { runs }] = await Promise.all([
-    api<MeResponse>('/me'),
-    api<ClarificationList>('/clarifications'),
-    api<ResearchList>('/research'),
-  ]);
+  const { user } = await core.me(); // first: it settles live vs fixtures for the page
+  const [{ clarifications }, { runs }] = await Promise.all([core.clarifications(), core.research()]);
   const runCount = (id: number) => runs.filter((r) => r.clarification_id === id).length;
   const rows = clarifications
     .map(
-      (c) => `<tr><td><a href="/stories/${c.id}">${esc(c.title)}</a></td><td>${esc(c.status)}</td>
+      (c) => `<tr><td><a href="${keepQ(`/stories/${c.id}`)}">${esc(c.title)}</a></td><td>${esc(c.status)}</td>
         <td>${runCount(c.id)}</td><td>${when(c.updated_at)}</td></tr>`,
     )
     .join('');
@@ -112,7 +103,8 @@ async function storiesPage() {
 }
 
 async function storyPage(id: number) {
-  const [{ user }, { clarification: c, runs }] = await Promise.all([api<MeResponse>('/me'), api<ClarificationDetail>(`/clarifications/${id}`)]);
+  const { user } = await core.me();
+  const { clarification: c, runs }: ClarificationDetail = await core.clarification(id);
   const latest = runs[runs.length - 1];
   const count = (f: Field) => runs.reduce((n, r) => n + r.events.filter((e) => e.field === f).length, 0);
   const why = (f: Field) => (latest && count(f) ? `<br><a class="small" href="/research/${latest.id}?field=${f}">Why (${count(f)})</a>` : '');
@@ -132,7 +124,7 @@ async function storyPage(id: number) {
     `<p class="small"><a href="/stories">Stories</a> / ${esc(c.title)}</p>
      <h1>${esc(c.title)}</h1>
      <p class="small">Status: ${esc(c.status)}. Created ${when(c.created_at)}.</p>
-     <table>${rows}</table>
+     <div id="editor"><table>${rows}</table></div>
      ${c.report ? `<h2>Report as presented</h2>${renderMarkdown(c.report)}` : ''}
      <h2>Research</h2>
      ${
@@ -142,6 +134,18 @@ async function storyPage(id: number) {
      }`,
     { user, section: 'stories' },
   );
+  // The sentence editor replaces the fields table; the table stays if the learning data can't load.
+  const editorEl = document.getElementById('editor')!;
+  const table = editorEl.innerHTML;
+  if (!(await mountEditor(editorEl, id, c.fields))) editorEl.innerHTML = table;
+}
+
+// ---------- evals (the learning loop, web/src/loop) ----------
+
+async function evalsPage() {
+  const { user } = await core.me();
+  render('Evals · Writing', '<div id="evals"><p>Loading…</p></div>', { user, section: 'evals' });
+  mountEvalsPage(document.getElementById('evals')!, learning);
 }
 
 // ---------- markdown (for the report) ----------
@@ -212,7 +216,8 @@ function renderMarkdown(src: string): string {
 // ---------- research ----------
 
 async function researchListPage() {
-  const [{ user }, { runs }] = await Promise.all([api<MeResponse>('/me'), api<ResearchList>('/research')]);
+  const { user } = await core.me();
+  const { runs } = await core.research();
   const rows = runs
     .map(
       (r) => `<tr><td><a href="/research/${r.id}">Run ${r.id}</a></td>
@@ -274,7 +279,8 @@ function chatItem(e: ResearchEvent, run: ResearchRun, results: Map<number, Resea
 }
 
 async function researchPage(id: number, filter: Field | null) {
-  const [{ user }, { story, run }] = await Promise.all([api<MeResponse>('/me'), api<ResearchDetail>(`/research/${id}`)]);
+  const { user } = await core.me();
+  const { story, run } = await core.researchRun(id);
   // Pair each tool result with the call just before it.
   const results = new Map<number, ResearchEvent>();
   let lastCall: ResearchEvent | null = null;
@@ -313,6 +319,7 @@ async function route() {
     if (path === '/login') return loginPage(safeNext(query.get('next')));
     if (path === '/stories') return await storiesPage();
     if (path === '/research') return await researchListPage();
+    if (/^\/(dashboard\/)?evals(\/.*)?$/.test(path)) return await evalsPage();
     const story = /^\/stories\/(\d+)$/.exec(path);
     if (story) return await storyPage(Number(story[1]));
     const run = /^\/research\/(\d+)$/.exec(path);
