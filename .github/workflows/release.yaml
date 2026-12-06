@@ -3,7 +3,8 @@
 #   1. terraform  applies infra/ if the plan has changes (skips otherwise)
 #   2. deploy     sends the SSM document pdev-deploy-writing (which runs only
 #                 `deploy-app writing <sha>`) to the shared pdev apps host, then
-#                 checks the public /health endpoints
+#                 checks the public endpoints of the backend (mcp), the frontend
+#                 (web) and Studio (dashboard)
 #
 # Repository variables (set once, see infra/README.md):
 #   WRITING_TF_APPLY_ROLE_ARN  terraform output github_apply_role_arn
@@ -108,10 +109,12 @@ jobs:
                   servers=$(aws ssm get-parameter --name /pdev/projects/writing/servers --query Parameter.Value --output text)
                   mcp_health=$(jq -r '.[] | select(.name == "mcp") | .health' <<<"$servers")
                   dashboard_health=$(jq -r '.[] | select(.name == "dashboard") | .health' <<<"$servers")
+                  web_health=$(jq -r '.[] | select(.name == "web") | .health' <<<"$servers")
                   echo "ref=$REF" >> "$GITHUB_OUTPUT"
                   echo "instance_id=$instance_id" >> "$GITHUB_OUTPUT"
                   echo "base_url=${mcp_health%/health}" >> "$GITHUB_OUTPUT"
                   echo "dashboard_url=${dashboard_health%/health}" >> "$GITHUB_OUTPUT"
+                  echo "web_url=${web_health%/health}" >> "$GITHUB_OUTPUT"
 
             - name: Deploy over SSM (pdev-deploy-writing)
               env:
@@ -143,23 +146,37 @@ jobs:
               env:
                   BASE_URL: ${{ steps.target.outputs.base_url }}
                   DASHBOARD_URL: ${{ steps.target.outputs.dashboard_url }}
+                  WEB_URL: ${{ steps.target.outputs.web_url }}
                   REF: ${{ steps.target.outputs.ref }}
               run: |
-                  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$BASE_URL/health")
-                  echo "GET /health -> $code"
-                  [ "$code" = 200 ]
+                  # Transport errors are retried: the first deploy of a hostname waits for its TLS certificate.
+                  check() { # check <expected status> <url> [curl args...]
+                    local want="$1" url="$2"; shift 2
+                    code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 --retry 6 --retry-delay 5 --retry-all-errors "$@" "$url")
+                    echo "$url -> $code (want $want)"; [ "$code" = "$want" ]
+                  }
+                  # Backend (mcp host): only /mcp and /health are published.
+                  check 200 "$BASE_URL/health"
+                  check 404 "$BASE_URL/api/v1/me"
+                  # A legacy MCP initialize reaches the backend's MCP endpoint.
+                  check 200 "$BASE_URL/mcp" -X POST -H 'content-type: application/json' \
+                    -H 'accept: application/json, text/event-stream' \
+                    --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"release-check","version":"1"}}}'
+                  # Frontend (web host): its pages, and /api/* proxied to the backend (401 when signed out).
+                  check 200 "$WEB_URL/health"
+                  check 200 "$WEB_URL/"
+                  check 200 "$WEB_URL/login"
+                  check 200 "$WEB_URL/app.js"
+                  check 401 "$WEB_URL/api/v1/me"
                   # Studio is public on its own hostname (no login, own-origin POSTs only).
-                  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$DASHBOARD_URL/health")
-                  echo "dashboard GET /health -> $code"; [ "$code" = 200 ]
-                  for path in / /api/agents; do
-                    code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$DASHBOARD_URL$path")
-                    echo "dashboard GET $path -> $code"; [ "$code" = 200 ]
-                  done
-                  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$BASE_URL/api/agents")
-                  echo "mcp GET /api/agents -> $code"; [ "$code" = 404 ]
+                  check 200 "$DASHBOARD_URL/health"
+                  check 200 "$DASHBOARD_URL/"
+                  check 200 "$DASHBOARD_URL/api/agents"
+                  check 404 "$BASE_URL/api/agents"
                   {
                     echo '### Deployed'
                     echo "- ref: \`$REF\`"
                     echo "- MCP: $BASE_URL/mcp"
-                    echo "- Dashboard: $DASHBOARD_URL/ (Mastra Studio, no login)"
+                    echo "- Dashboard: $WEB_URL/"
+                    echo "- Studio: $DASHBOARD_URL/ (Mastra Studio, no login)"
                   } >> "$GITHUB_STEP_SUMMARY"

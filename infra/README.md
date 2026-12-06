@@ -6,15 +6,28 @@ every pdev project behind Caddy. The platform stack
 stack only registers writing on it.
 
 ```
-client ──https──▶ Caddy :443 ── mcp.writing.<domain>/mcp    ──▶ 127.0.0.1:3000/api/mcp/bridge/mcp
-                   (Let's Encrypt)                 /health ──▶ 127.0.0.1:3000/health
-                                                   other   ──▶ 404
-```
+client ──https──▶ Caddy :443 ── mcp.writing.<domain>/mcp       ──▶ 127.0.0.1:3000/mcp    (backend: MCP)
+                   (Let's Encrypt)                 /health    ──▶ 127.0.0.1:3000/health
+                                                   other      ──▶ 404
 
-```
-browser ──https──▶ Caddy :443 ── dashboard.writing.<domain>/*  ──▶ 127.0.0.1:3001 (Mastra Studio + its API)
+browser ─https──▶ Caddy :443 ── web.writing.<domain>/api/*     ──▶ 127.0.0.1:3000/api/*  (backend: REST API)
+                                                   /health    ──▶ 127.0.0.1:3002/health
+                                                   /*         ──▶ 127.0.0.1:3002        (web: static frontend)
+
+browser ─https──▶ Caddy :443 ── dashboard.writing.<domain>/*   ──▶ 127.0.0.1:3001        (Mastra Studio + its API)
                    no login, own-origin only
 ```
+
+Three servers of one build (`pdev-app.json`), each its own systemd unit:
+
+| Server | Port | Process | What |
+| --- | --- | --- | --- |
+| `mcp` | 3000 | `node dist/server.mjs` | The backend: MCP, `/api/v1`, and the worker that runs research turns. Migrates the database on boot. |
+| `dashboard` | 3001 | `node .mastra/output/index.mjs` | Mastra Studio, the admin view of the agent. Runs no turns. |
+| `web` | 3002 | `node web/serve.mjs` | The user dashboard: static files only. Caddy sends `/api/*` on its hostname to `mcp`, so the session cookie is same-origin. |
+
+The backend's `PUBLIC_URL` (sign-in links, evidence upload URL) is set to the
+web hostname in `pdev-app.json`, not in the app secret.
 
 `<domain>` is `/pdev/platform/apps_host_domain` (`52-8-99-85.sslip.io`).
 
@@ -24,13 +37,13 @@ browser ──https──▶ Caddy :443 ── dashboard.writing.<domain>/*  ─
 anyone with the URL can use Studio and call its API, including running agents
 and tools.
 
-- The build bundles Studio (`npm run build -- --studio`). A second process of
+- The build bundles Studio (`npm run build:studio`). A process of
   the same build on port 3001 serves it with `MASTRA_AUTO_DETECT_URL=true`, so
   Studio calls the API on the page's own origin and is never pointed at
-  127.0.0.1. Both processes run as `app-writing`, and the app has no storage,
-  so they share no state.
+  127.0.0.1. It runs as `app-writing` and reaches the same Postgres database
+  as the backend, but it serves no MCP or user routes and runs no queued turns.
 - Caddy accepts browser requests only from the dashboard's own origin. The mcp hostnames still expose only `/mcp` and `/health`, so
-  `/api/*` and Studio return 404 there.
+  `/api/*` and Studio return 404 there; the REST API is published only through the web hostname.
 - To put a login back, add `"auth": "basic"` to `servers.dashboard` in
   `pdev-app.json` and store `"<user> <bcrypt>"` for `dashboard` in the
   SecureString `/pdev/projects/writing/password_hashes` (deploy-app refuses to
@@ -47,7 +60,7 @@ and tools.
 | `versions.tf`        | backend (`pdev-tfstate-277362198926`, `projects/writing/`)           |
 | `platform.tf`        | reads `/pdev/platform/*`, including `apps_host_*`                    |
 | `deploy.tf`          | SSM document `pdev-deploy-writing`: runs only `deploy-app writing <ref>` |
-| `ssm.tf`             | `/pdev/projects/writing/{servers,database,s3,host}`; `host` carries the port block (3000-3009) and repo URL the host registers from |
+| `ssm.tf`             | `/pdev/projects/writing/{servers,database,s3,host}`; `servers` lists mcp, dashboard and web for the status dashboard and the Release checks; `host` carries the port block (3000-3009) and repo URL the host registers from |
 | `github.tf`          | OIDC roles: plan (PRs) and apply (main)                              |
 | `../pdev-app.json`   | build command, servers, ports, public routes and Origin allowlist; read by `deploy-app` on every deploy |
 
@@ -63,11 +76,13 @@ gh workflow run release.yaml --ref main -f ref=<sha>
 The workflow first applies this stack if the plan has changes. It then sends
 `pdev-deploy-writing` to the apps host, and the host runs
 `deploy-app writing <sha>`. That builds into `/opt/apps/writing/releases/<sha>`,
-regenerates `app-writing-mcp.service` from `pdev-app.json`, switches `current`,
-restarts and health-checks. If the health check fails it switches back to the
+regenerates `app-writing-{mcp,dashboard,web}.service` from `pdev-app.json`, switches `current`,
+restarts and health-checks. The backend applies pending database migrations
+before it listens, so a failed migration fails the health check. If the health check fails it switches back to the
 previous release. Only when the release is healthy does it rewrite
-`/etc/caddy/sites/writing.caddy` and reload Caddy. Last, the workflow checks
-`/health` and an MCP `tools/list` through the public URL.
+`/etc/caddy/sites/writing.caddy` and reload Caddy. Last, the workflow checks the
+public endpoints of all three hostnames, including an MCP `initialize` and a
+signed-out `/api/v1/me` (401) through the web hostname.
 
 Pull requests that touch `infra/` get a plan comment.
 
@@ -105,12 +120,14 @@ aws ssm start-session --profile pdev-admin --region us-west-1 --target "$ID"
 
 - `sudo deploy-app writing <sha|branch>` deploys by hand
 - `sudo pdev-app list` lists projects, port blocks and current releases
-- `journalctl -u app-writing-mcp -f` is the app log; `journalctl -u caddy` covers TLS
+- `journalctl -u app-writing-mcp -f` is the backend log (requests, migrations, `[turns]`); `app-writing-web` and `app-writing-dashboard` are the others; `journalctl -u caddy` covers TLS
 - `/var/log/caddy/writing.access.log` is the access log (no auth headers, no bodies)
 - `/etc/apps/writing/env` (root 600) is rewritten on every deploy. It holds
   `NODE_ENV=production`, `DATABASE_URL=file:/var/lib/apps/writing/writing.db`
-  (the local libsql file) and `POSTGRES_URL`, which comes from the
-  `DATABASE_URL` key of the secret `pdev/writing/database`. `PORT` and `HOST`
+  and `POSTGRES_URL`, which comes from the `DATABASE_URL` key of the secret
+  `pdev/writing/database`. The app uses only `POSTGRES_URL` (RDS) as its
+  database; it keeps the session secret in the directory of the `DATABASE_URL`
+  file (`/var/lib/apps/writing/session-secret`), so logins survive deploys. `PORT` and `HOST`
   come from the systemd unit.
 - App users cannot reach the instance metadata service or Caddy's admin API,
   so writing's code has no AWS credentials and cannot rewrite the proxy. Only
