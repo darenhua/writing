@@ -1,0 +1,2 @@
+ALTER TABLE "research" ADD COLUMN "mode" text DEFAULT 'interactive' NOT NULL;--> statement-breakpoint
+ALTER TABLE "research" ADD CONSTRAINT "research_mode_check" CHECK ("research"."mode" IN ('interactive', 'autonomous'));

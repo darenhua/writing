@@ -1,7 +1,8 @@
 #!/bin/bash
 # create_worktree.sh <branch_prefix> <name> [base_ref]
-# Creates a git worktree as a native Herdr worktree of the writing workspace, installs its
-# dependencies, then opens its layout and starts its own Mastra server.
+# Creates a git worktree as a native Herdr worktree of the writing workspace, gives it its
+# own database (writing_slotN in the local Postgres), installs its dependencies, then opens
+# its layout and starts its own backend and frontend.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/worktree-lib.sh"
 
@@ -25,9 +26,14 @@ WORKTREE_NAME=$NAME
 BRANCH=$BRANCH
 DASHBOARD_HOST=127.0.0.1
 DASHBOARD_PORT=$((4120 + INSTANCE_ID))
+API_PORT=$((4170 + INSTANCE_ID))
 CHROME_DEBUG_PORT=$((9420 + INSTANCE_ID))
+DATABASE_NAME=writing_slot$INSTANCE_ID
 META
-[ -f "$MAIN_REPO/.env" ] && [ ! -e "$PATH_/.env" ] && cp "$MAIN_REPO/.env" "$PATH_/.env"
+load_instance "$NAME"
+create_slot_db "$DATABASE_NAME"
+[ -e "$PATH_/.env" ] || write_slot_env "$PATH_" "$DATABASE_NAME"
+write_slot_claude_md "$PATH_" "$DATABASE_NAME"
 
 echo "Installing dependencies..."
 (cd "$PATH_" && npm ci --prefer-offline --no-audit --no-fund --loglevel=error)

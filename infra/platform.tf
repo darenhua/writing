@@ -27,4 +27,5 @@ locals {
   hostname      = "mcp.${local.name}.${local.host_domain}"
   base_url      = "https://${local.hostname}"
   dashboard_url = "https://dashboard.${local.name}.${local.host_domain}"
+  web_url       = "https://web.${local.name}.${local.host_domain}"
 }

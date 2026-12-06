@@ -13,8 +13,9 @@ ROOT_TAB=$(jq -er '.result.tab.tab_id' <<<"$OPEN")
 ROOT_PANE=$(jq -er '.result.root_pane.pane_id' <<<"$OPEN")
 hd workspace report-metadata "$WS" --source writing-dev \
     --token "instance=$INSTANCE_ID" \
-    --token "studio=http://127.0.0.1:$DASHBOARD_PORT" \
-    --token "mcp=$MCP_URL" >/dev/null
+    --token "dashboard=http://127.0.0.1:$DASHBOARD_PORT" \
+    --token "mcp=$MCP_URL" \
+    --token "db=$DATABASE_NAME" >/dev/null
 
 PANES=$(hd pane list --workspace "$WS")
 SERVICES=$(jq -r '.result.panes[] | select(.label == "services") | .pane_id' <<<"$PANES" | head -n1)
@@ -33,12 +34,14 @@ if [ "$(jq '.result.panes | length' <<<"$PANES")" -eq 1 ]; then
 
   writing · $WORKTREE_NAME
   Branch:   $BRANCH
-  Studio:   http://127.0.0.1:$DASHBOARD_PORT
-  MCP:      $MCP_URL
-  Smoke:    PORT=$DASHBOARD_PORT npm run smoke
+  Dashboard: http://127.0.0.1:$DASHBOARD_PORT
+  MCP:       $MCP_URL
+  Database:  $DATABASE_NAME (local Postgres; npm run db:reset recreates it)
+  Smoke:     PORT=$API_PORT npm run smoke
 
   From the Mac:  pdev ga browser $WORKTREE_NAME
-  Stop server:   ~/code/writing/bin/stop_worktree.sh $WORKTREE_NAME
+  Stop servers:  ~/code/writing/bin/stop_worktree.sh $WORKTREE_NAME
+  Delete slot:   ~/code/writing/bin/delete_worktree.sh $WORKTREE_NAME
 
 BANNER
     hd pane run "$ROOT_PANE" "clear && cat .worktree-banner" >/dev/null
@@ -47,7 +50,7 @@ fi
 
 if ! port_open "$DASHBOARD_PORT"; then
     if [ -n "$SERVICES" ]; then
-        echo "Starting the Mastra server on port $DASHBOARD_PORT..."
+        echo "Starting the backend (port $API_PORT) and frontend (port $DASHBOARD_PORT)..."
         hd pane run "$SERVICES" "$MAIN_REPO/bin/start_worktree.sh $WORKTREE_NAME" >/dev/null
         for _ in $(seq 1 60); do port_open "$DASHBOARD_PORT" && break; sleep 1; done
         port_open "$DASHBOARD_PORT" || echo "Warning: server not listening yet; check the services pane."
@@ -55,4 +58,4 @@ if ! port_open "$DASHBOARD_PORT"; then
         echo "Warning: custom layout with no services pane; run bin/start_worktree.sh $WORKTREE_NAME yourself."
     fi
 fi
-echo "Herdr worktree ready: $WORKTREE_NAME  studio=http://127.0.0.1:$DASHBOARD_PORT  mcp=$MCP_URL"
+echo "Herdr worktree ready: $WORKTREE_NAME  dashboard=http://127.0.0.1:$DASHBOARD_PORT  mcp=$MCP_URL"

@@ -1,5 +1,5 @@
 {
-  "build": "npm ci --include=dev --no-audit --no-fund --loglevel=error && npm run build -- --studio",
+  "build": "npm ci --include=dev --no-audit --no-fund --loglevel=error && npm run build",
   "allowed_origins": [
     "https://claude.ai",
     "https://claude.com"
@@ -7,12 +7,11 @@
   "servers": {
     "mcp": {
       "port_offset": 0,
-      "start": "/usr/bin/node .mastra/output/index.mjs",
+      "start": "/usr/bin/env PUBLIC_URL=https://web.writing.52-8-99-85.sslip.io /usr/bin/node dist/server.mjs",
       "health": "/health",
       "routes": [
         {
           "path": "/mcp",
-          "upstream_path": "/api/mcp/bridge/mcp",
           "stream": true
         },
         {
@@ -34,6 +33,25 @@
         {
           "path": "/*",
           "stream": true
+        }
+      ]
+    },
+    "web": {
+      "port_offset": 2,
+      "start": "/usr/bin/node web/serve.mjs",
+      "health": "/health",
+      "allowed_origins": [],
+      "routes": [
+        {
+          "path": "/api/*",
+          "upstream_server": "mcp"
+        },
+        {
+          "path": "/health",
+          "origin_check": false
+        },
+        {
+          "path": "/*"
         }
       ]
     }

@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { dataDir } from './db';
+import { dataDir } from '../domain';
 
 // Dashboard sessions: a cookie holding the user id plus an HMAC, so a browser
 // can't change the id in the cookie to read someone else's dashboard. The

@@ -1,6 +1,6 @@
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
-import { FIELDS, countRounds, findClarification, getResearchLog, listClarifications, setResearchStatus, updateClarification } from '../db';
+import { FIELDS, countRounds, findClarification, getResearch, getResearchLog, listClarifications, setResearchStatus, updateClarification } from '../../domain';
 import { MAX_ADVISOR_CALLS, consultAdvisor } from './advisor';
 
 /** Rounds of questions before the agent must finish with what it has. */
@@ -74,6 +74,9 @@ export const askUserAgent = createTool({
   }),
   execute: async ({ questions }, context) => {
     const { researchId } = ids(context);
+    if ((await getResearch(researchId))?.mode === 'autonomous') {
+      throw new Error('This run is autonomous: nobody is answering questions. Write the fields from the context you have, then complete.');
+    }
     // The trace logs this call only after it returns, so earlier rounds are what's counted.
     if ((await countRounds(researchId)) >= MAX_ROUNDS) {
       throw new Error(`No questions left: all ${MAX_ROUNDS} rounds are used. Write the missing fields, marking what is uncertain, then call complete.`);

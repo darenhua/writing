@@ -1,9 +1,9 @@
-// Smoke test for the auth flow. Run it against a running server.
-// Usage: npx tsx scripts/smoke.ts [url]
+// Smoke test for the auth flow over MCP and the REST API. Run it against a running backend.
+// Usage: npx tsx scripts/smoke.ts [mcp-url]
 import { MCPClient } from '@mastra/mcp';
 import assert from 'node:assert/strict';
 
-const url = new URL(process.argv[2] ?? `http://127.0.0.1:${process.env.PORT ?? 4111}/api/mcp/bridge/mcp`);
+const url = new URL(process.argv[2] ?? `http://127.0.0.1:${process.env.PORT ?? 4111}/mcp`);
 const suffix = Date.now().toString(36);
 
 async function whoami(headers: Record<string, string>, args: Record<string, unknown> = {}) {
@@ -45,46 +45,72 @@ assert.match(text, /No username/);
 console.log('no identity -> error:', text.slice(0, 120));
 
 // 6. whoami returns a sign-in link to the dashboard.
-assert.match(a.dashboard_url, /\/login\?username=alice-/);
+assert.match(a.dashboard_url, /\/api\/v1\/login\?username=alice-/);
 
-// ---- Dashboard: username login with a signed session cookie ----
-const base = url.origin;
+// ---- REST API: username login with a signed session cookie ----
+const api = `${url.origin}/api/v1`;
 const noFollow = { redirect: 'manual' as const };
 const cookieFrom = (r: Response) => (r.headers.get('set-cookie') ?? '').split(';')[0];
+const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+  fetch(`${api}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), ...noFollow });
 
-// 7. Signed out, /dashboard redirects to /login.
-let r = await fetch(`${base}/dashboard`, noFollow);
-assert.equal(r.status, 303);
-assert.match(r.headers.get('location') ?? '', /\/login$/);
+// 7. Signed out, the API answers 401.
+let r = await fetch(`${api}/me`);
+assert.equal(r.status, 401);
 
 // 8. A bad username is rejected.
-r = await fetch(`${base}/login`, { method: 'POST', body: new URLSearchParams({ username: 'a b' }), ...noFollow });
+r = await post('/login', { username: 'a b' });
 assert.equal(r.status, 400);
 
 // 9. Logging in with the MCP user's name opens that account, case-insensitively.
-r = await fetch(`${base}/login`, { method: 'POST', body: new URLSearchParams({ username: `Alice-${suffix}` }), ...noFollow });
-assert.equal(r.status, 303);
+r = await post('/login', { username: `Alice-${suffix}` });
+assert.equal(r.status, 200);
 const cookie = cookieFrom(r);
 assert.match(cookie, /^writing_session=/);
-const html = await (await fetch(`${base}/dashboard`, { headers: { cookie } })).text();
-assert.match(html, new RegExp(`Signed in as <(b|strong)>alice-${suffix}</(b|strong)>`));
-console.log('dashboard login -> same account as MCP user');
+const me: any = await (await fetch(`${api}/me`, { headers: { cookie } })).json();
+assert.equal(me.user.id, a.user_id);
+const list: any = await (await fetch(`${api}/clarifications`, { headers: { cookie } })).json();
+assert.ok(Array.isArray(list.clarifications));
+console.log('api login -> same account as MCP user');
 
 // 10. The sign-in link from whoami works in one click.
-r = await fetch(a.dashboard_url, noFollow);
+r = await fetch(a.dashboard_url.replace(/^https?:\/\/[^/]+/, url.origin), noFollow);
 assert.equal(r.status, 303);
+assert.equal(r.headers.get('location'), '/stories');
 assert.match(cookieFrom(r), /^writing_session=/);
 
 // 11. Redirects never leave the site.
-r = await fetch(`${base}/login`, { method: 'POST', body: new URLSearchParams({ username: `alice-${suffix}`, next: 'https://evil.example' }), ...noFollow });
-assert.match(r.headers.get('location') ?? '', /\/dashboard$/);
+r = await fetch(`${api}/login?username=alice-${suffix}&next=${encodeURIComponent('https://evil.example')}`, noFollow);
+assert.equal(r.headers.get('location'), '/stories');
+r = await fetch(`${api}/login?username=alice-${suffix}&next=${encodeURIComponent('/research/7?field=problem')}`, noFollow);
+assert.equal(r.headers.get('location'), '/stories', 'a query string is not a dashboard path');
+r = await fetch(`${api}/login?username=alice-${suffix}&next=${encodeURIComponent('/research/7')}`, noFollow);
+assert.equal(r.headers.get('location'), '/research/7');
 
-// 12. A forged cookie is refused.
-r = await fetch(`${base}/dashboard`, { headers: { cookie: `writing_session=${a.user_id}.forged` }, ...noFollow });
-assert.equal(r.status, 303);
+// 12. The Research page's API: a list, and 404 for a run that isn't yours.
+const runs: any = await (await fetch(`${api}/research`, { headers: { cookie } })).json();
+assert.ok(Array.isArray(runs.runs));
+r = await fetch(`${api}/research/999999`, { headers: { cookie } });
+assert.equal(r.status, 404);
 
-// 13. Logging out clears the session.
-r = await fetch(`${base}/logout`, { method: 'POST', headers: { cookie }, ...noFollow });
+// 13. The CLI's API signs in by X-Username (the same account), never by cookie.
+r = await fetch(`${api}/cli/whoami`, { headers: { cookie } });
+assert.equal(r.status, 401);
+r = await fetch(`${api}/cli/whoami`, { headers: { 'X-Username': 'a b' } });
+assert.equal(r.status, 400);
+const cliMe: any = await (await fetch(`${api}/cli/whoami`, { headers: { 'X-Username': `alice-${suffix}` } })).json();
+assert.equal(cliMe.user_id, a.user_id);
+r = await fetch(`${api}/cli/research/999999`, { headers: { 'X-Username': `alice-${suffix}` } });
+assert.equal(r.status, 404);
+console.log('research API and CLI API checked');
+
+// 14. A forged cookie is refused.
+r = await fetch(`${api}/me`, { headers: { cookie: `writing_session=${a.user_id}.forged` } });
+assert.equal(r.status, 401);
+
+// 15. Logging out clears the session.
+r = await post('/logout', {}, { cookie });
+assert.equal(r.status, 204);
 assert.match(r.headers.get('set-cookie') ?? '', /writing_session=;/);
 console.log('redirects, forged cookie and logout checked');
 

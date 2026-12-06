@@ -1,7 +1,11 @@
 // Seeds a demo user with one finished clarification and its research trace,
-// so the dashboard has something realistic to show.
-// Usage: npx tsx scripts/seed-demo.ts   (creates a new clarification each run)
-import {
+// so the dashboard has something realistic to show. It writes to POSTGRES_URL
+// and refuses anything but a loopback database unless given --prod.
+// Usage: npm run seed:demo   (creates a new clarification each run)
+import { assertLoopback } from './test-db';
+if (!process.argv.includes('--prod')) assertLoopback(process.env.POSTGRES_URL ?? '');
+const { dashboardLink, dashboardPath } = await import('../src/config');
+const {
   addEvidence,
   appendEvent,
   attachEvidence,
@@ -10,9 +14,9 @@ import {
   getOrCreateUser,
   setResearchStatus,
   updateClarification,
-} from '../src/mastra/db';
+  closeDatabase,
+} = await import('../src/domain');
 
-const port = process.env.PORT ?? 4111;
 const session = `demo-${Date.now().toString(36)}-4f1c9a2e`;
 let n = 0;
 const msg = (role: 'user' | 'assistant', minutesAgo: number, content: string) => ({
@@ -153,4 +157,5 @@ await addEvidence(r.id, [msg('user', 70, 'Also: nurse managers have to approve o
 await setResearchStatus(r.id, 'done');
 
 console.log(`Seeded clarification ${c.id} for user "demo".`);
-console.log(`http://127.0.0.1:${port}/login?username=demo&next=/dashboard/clarifications/${c.id}`);
+console.log(dashboardLink('demo', dashboardPath(c.id)));
+await closeDatabase();

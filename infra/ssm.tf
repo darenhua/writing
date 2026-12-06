@@ -17,6 +17,12 @@ resource "aws_ssm_parameter" "servers" {
       url    = "${local.dashboard_url}/"
       health = "${local.dashboard_url}/health"
     },
+    {
+      # The user dashboard (static frontend); /api/* on this host reaches the backend (the mcp server).
+      name   = "web"
+      url    = "${local.web_url}/"
+      health = "${local.web_url}/health"
+    },
   ])
 }
 

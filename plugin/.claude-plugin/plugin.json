@@ -1,7 +1,7 @@
 {
   "name": "writing",
-  "version": "0.2.0",
-  "description": "Turn your Claude Code conversation about a hackathon project into a clear clarification of who it's for, what it solves and how.",
+  "version": "0.4.0",
+  "description": "/writing:clarify: a subagent reads your Claude Code conversation and works with the writing server's research agent to clarify your hackathon project (who it's for, the problem, the solution).",
   "author": {
     "name": "darenhua"
   },
@@ -9,7 +9,7 @@
     "username": {
       "type": "string",
       "title": "Username",
-      "description": "Pick any username (2-32 letters, digits, _ or -). It creates your account and scopes your saved clarifications. There is no password yet.",
+      "description": "Pick any username (2-32 letters, digits, _ or -). It is your writing account: the same name opens your dashboard. There is no password yet.",
       "required": true
     }
   }
