@@ -214,17 +214,25 @@ try {
   assert.ok(asked.evidence_upload?.token);
   assert.match(asked.story_url, new RegExp(`next=${encodeURIComponent(`/stories/${start.story_id}`)}`));
 
-  // The CLI's attach uploads here (it reads the transcript first, so post directly).
-  const up = await fetch(asked.evidence_upload.url, {
+  // The CLI's attach reads the message from a Claude Code transcript and uploads it verbatim.
+  const { mkdtempSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const projectDir = mkdtempSync(`${tmpdir()}/writing-mock-`);
+  const said = 'it is for people at their first hackathon';
+  writeFileSync(
+    `${projectDir}/s1.jsonl`,
+    JSON.stringify({ type: 'user', sessionId: 's1', uuid: 'u-1', timestamp: '2026-12-05T10:00:00Z', message: { role: 'user', content: said } }) + '\n',
+  );
+  const attached = await cli('mocktest', 'attach', '--research', String(start.research_id), '--project-dir', projectDir, '--session', 's1', 'u-1');
+  const ev = attached.evidence ?? attached;
+  assert.ok(ev[0]?.id, `attach returned evidence: ${JSON.stringify(attached)}`);
+  // Uploading needs the run's token, not a username.
+  const forged = await fetch(asked.evidence_upload.url, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      token: asked.evidence_upload.token,
-      messages: [{ session_id: 's1', message_uuid: 'u-1', message_role: 'user', message_timestamp: '2026-12-05T10:00:00Z', content: 'it is for people at their first hackathon' }],
-    }),
+    body: JSON.stringify({ token: 'nope', messages: [{ session_id: 's1', message_uuid: 'u-2', message_role: 'user', content: 'x' }] }),
   });
-  assert.equal(up.status, 200);
-  const ev = (await up.json()).evidence;
+  assert.equal(forged.status, 401);
 
   const answers = [
     { question_id: asked.questions[0].id, answer: 'First-time hackathon participants.', evidence_ids: [ev[0].id] },
@@ -274,6 +282,7 @@ try {
 
   // The advisor got the whole log (answers and quotes) and its advice + thought summary are in the trace.
   assert.ok(advisorPrompt.includes('First-time hackathon participants.') && advisorPrompt.includes('first hackathon'), 'advisor saw answers and quotes');
+  assert.ok(log.evidence.some((e) => e.content === said), 'the quote is stored verbatim');
   const advice = log.events.find((e) => e.kind === 'tool_result' && JSON.parse(e.data!).name === 'consult_advisor');
   assert.ok(advice, 'advisor result logged');
   const adviceData = JSON.parse(advice!.data!).result;

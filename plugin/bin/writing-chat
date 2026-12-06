@@ -318,10 +318,10 @@ async function main() {
 
   if (cmd === 'attach') {
     if (opts.research) {
-      // Look up the run's upload token; uploads go to this server's /evidence.
+      // Look up the run's upload token; uploads go to this server's /api/v1/evidence.
       const st = await api('GET', `/api/v1/cli/research/${researchArg(opts.research)}`);
       if (!st.evidence_upload) fail(`research ${opts.research} is ${st.status}; evidence can only be attached while it needs answers`);
-      opts.url = `${server}/evidence`;
+      opts.url = `${server}/api/v1/evidence`;
       opts.token = st.evidence_upload.token;
     }
     if (!opts.url) fail('attach needs --research <research_id> (or --url and --token)');
