@@ -12,7 +12,7 @@
 // are derived from that, so the numbers can't contradict each other.
 
 import { CLIMB, GATE, LOOP_STAGES, type ClimbIteration, type ClimbVariant, type JevJudgement, type LoopStageKey, type Principle, type PrincipleKind, type SuiteReport, type UnitEvalSpec, type VersionStatus } from '../../../src/shared/learning';
-import type { BatchDetail, EvalsView, GenerationDetail, LoopStageSummary, LoopView, PlaybookView, StageTable } from '../../../src/shared/learning-api';
+import type { BatchDetail, EvalsView, GenerationDetail, JobsView, JobStatus, LearningJob, LoopStageSummary, LoopView, PlaybookView, ReflectQueued, StageTable } from '../../../src/shared/learning-api';
 import type { LoopSource } from './source';
 
 // ---------- user resolution ----------
@@ -625,7 +625,25 @@ function buildBatch(w: World, b: BatchSpec): BatchDetail {
     }),
     proposal: b.diff ? { diff_md: b.diff, rationale: b.rationale ?? '', status: b.status === 'merged' ? 'shipped' : b.status === 'abandoned' ? 'rejected' : 'pending' } : null,
     gate: gateFor(b),
+    revised_evals: revisedEvals(w, b),
   };
+}
+
+/** A finished batch re-checks the previous batch's evals: one stays, one is quarantined when the new playbook disagrees. */
+function revisedEvals(w: World, b: BatchSpec): NonNullable<BatchDetail['revised_evals']> {
+  if (b.status !== 'merged' && b.status !== 'abandoned') return [];
+  const prev = w.batches.slice(0, w.batches.indexOf(b)).reverse().find((x) => x.status === 'merged' && x.newEvals.length);
+  if (!prev) return [];
+  return prev.newEvals.slice(0, 2).map((e, i) => ({
+    id: evalId(prev, i),
+    principle_key: e.key,
+    status: i === 0 ? 'active' : 'quarantined',
+    reason:
+      i === 0
+        ? `Still holds on v${b.merged ?? b.base}; threshold kept at 0.50.`
+        : `The new playbook prefers the rejected side; held out of the gate until reviewed.`,
+    spec: { context: e.context, preferred: e.preferred, rejected: e.rejected, principle_key: e.key, threshold: 0.5, ...(e.note ? { note: e.note } : {}) },
+  }));
 }
 
 /** The user's unit-eval suite: every merged batch's new evals, plus one per climbed slot (winner over the worst first draft). */
@@ -805,6 +823,175 @@ function buildStage(w: World, key: LoopStageKey, limit = 50): StageTable {
   }
 }
 
+
+// ---------- learning jobs ----------
+// One job per story. Waiting jobs count down from page load (due_at is fixed
+// once per user, so polling never resets it); at due_at, or on startJob, a job
+// runs for a few seconds, merges, and its story's rewrite lands a few seconds
+// after that. A started job gets a synthetic batch id (900 + story id) that
+// clones the world's newest merged batch.
+
+const AUTO_START_MS = 5 * 60_000;
+const RUN_MS = 8_000;
+const REWRITE_MS = 6_000;
+
+type JobSpec = { cid: number; title: string; adjustments: number; dueIn?: number; batch?: number };
+type JobState = {
+  cid: number;
+  title: string;
+  adjustments: number;
+  status: JobStatus;
+  due: number | null;
+  created: number | string;
+  batch: number | null;
+  synthetic: boolean;
+  startedAt: number | null;
+  mergedAt: number | null;
+  base: number | null; // set when a synthetic job starts: each merge stacks on the last
+};
+
+const JOB_SPECS: Record<string, JobSpec[]> = {
+  daren: [
+    { cid: 1, title: 'Driftwell: project clarification', adjustments: 3, dueIn: 150_000 },
+    { cid: 2, title: 'Driftwell partner mode', adjustments: 2, dueIn: 245_000 },
+    { cid: 3, title: 'Driftwell investor note', adjustments: 3, batch: 7 },
+    { cid: 4, title: 'Driftwell FAQ', adjustments: 1, batch: 6 },
+  ],
+  alex: [
+    { cid: 1, title: 'Driftwell for night-shift nurses', adjustments: 2, dueIn: 200_000 },
+    { cid: 2, title: 'Rota planner onboarding', adjustments: 1, batch: 16 },
+    { cid: 3, title: 'Hospital pilot pitch', adjustments: 3, batch: 15 },
+    { cid: 4, title: 'Sleep debt explainer', adjustments: 1, batch: 14 },
+  ],
+};
+
+const jobStates = new Map<string, JobState[]>();
+// Pages are full loads (/evals → /evals/<id>), so the fake queue lives in sessionStorage.
+const storeKey = (user: string) => `wr-fixture-jobs:${user}`;
+const loadJobs = (user: string): JobState[] | null => {
+  try {
+    const raw = sessionStorage.getItem(storeKey(user));
+    return raw ? (JSON.parse(raw) as JobState[]) : null;
+  } catch {
+    return null;
+  }
+};
+const saveJobs = (user: string, states: JobState[]) => {
+  try {
+    sessionStorage.setItem(storeKey(user), JSON.stringify(states));
+  } catch {
+    /* private mode: state lasts this page load only */
+  }
+};
+
+function jobsFor(w: World): JobState[] {
+  let states = jobStates.get(w.name) ?? loadJobs(w.name) ?? undefined;
+  if (!states) {
+    const now = Date.now();
+    const specs = JOB_SPECS[w.name] ?? (w.principles.some((p) => p.key === 'concrete_numbers') ? JOB_SPECS.alex! : JOB_SPECS.daren!);
+    states = specs.map((j): JobState => {
+      const b = j.batch ? w.batches.find((x) => x.id === j.batch) : undefined;
+      if (b) return { cid: j.cid, title: j.title, adjustments: j.adjustments, status: b.status, due: null, created: b.requested, batch: b.id, synthetic: false, startedAt: null, mergedAt: null, base: null };
+      const due = now + (j.dueIn ?? AUTO_START_MS);
+      return { cid: j.cid, title: j.title, adjustments: j.adjustments, status: 'waiting', due, created: due - AUTO_START_MS, batch: null, synthetic: false, startedAt: null, mergedAt: null, base: null };
+    });
+  }
+  jobStates.set(w.name, states);
+  advanceJobs(states, activeVersion(w));
+  saveJobs(w.name, states);
+  return states;
+}
+
+function startState(j: JobState, now: number, states: JobState[], active: number) {
+  j.base = active + states.filter((x) => x.synthetic && x !== j).length;
+  j.status = 'running';
+  j.batch = 900 + j.cid;
+  j.synthetic = true;
+  j.startedAt = now;
+  j.created = now;
+  j.due = null;
+}
+
+/** Moves the fake queue along: finish runs, auto-start due jobs, promote the queue. */
+function advanceJobs(states: JobState[], active: number) {
+  const now = Date.now();
+  for (const j of states) {
+    if (j.status === 'running' && j.startedAt !== null && now - j.startedAt >= RUN_MS) {
+      j.status = 'merged';
+      j.mergedAt = j.startedAt + RUN_MS;
+    }
+  }
+  const busy = () => states.some((j) => j.status === 'running');
+  for (const j of states) if (j.status === 'waiting' && j.due !== null && j.due <= now) j.status = 'queued';
+  for (const j of states) if (j.status === 'queued' && !busy()) startState(j, now, states, active);
+}
+
+const newestMerged = (w: World) => [...w.batches].reverse().find((b) => b.status === 'merged')!;
+const activeVersion = (w: World) => w.versions.at(-1)!.version;
+
+/** The first draft of each slot, as if written by the base playbook: the "before" of a retest. */
+function firstDraft(g: GenerationDetail, version: number): GenerationDetail {
+  const slots = g.slots.map((s) => {
+    const it = s.iterations[0]!;
+    const v = it.variants[0]!;
+    return { ...s, final_text: v.text, final_score: v.score, flagged: v.judgements.some((j) => !j.passed), iterations: [{ ...it, best_index: 0 }] };
+  });
+  return { ...g, generation_id: g.generation_id - 50, playbook_version: version, slots, prose: slots.map((s) => s.final_text).join(' ') };
+}
+
+function retestsFor(w: World, base: number, merged: number): NonNullable<BatchDetail['retests']> {
+  const top = Math.max(...w.generations.map((g) => g.version));
+  return w.generations
+    .filter((g) => g.version === top)
+    .slice(0, 2)
+    .map((g) => {
+      const after = { ...buildGeneration(w, g), playbook_version: merged };
+      return { field: g.field, before: firstDraft(after, base), after };
+    });
+}
+
+function jobBatch(w: World, j: JobState): BatchDetail {
+  const now = Date.now();
+  const src = buildBatch(w, newestMerged(w));
+  const base = j.base ?? activeVersion(w);
+  const story = { clarification_id: j.cid, story_title: j.title };
+  if (j.status !== 'merged') {
+    return { ...src, ...story, batch_id: j.batch!, status: j.status === 'queued' ? 'queued' : 'running', requested_at: new Date(j.startedAt ?? now).toISOString(), finished_at: null, base_version: base, merged_version: null, summary_md: null, inferences: [], new_evals: [], revised_evals: [], rounds: [], proposal: null, gate: null, retests: [] };
+  }
+  const landed = j.mergedAt !== null && now - j.mergedAt >= REWRITE_MS;
+  return {
+    ...src,
+    ...story,
+    batch_id: j.batch!,
+    requested_at: new Date(j.startedAt!).toISOString(),
+    finished_at: new Date(j.mergedAt!).toISOString(),
+    base_version: base,
+    merged_version: base + 1,
+    retests: retestsFor(w, base, base + 1).map((r) => (landed ? r : { ...r, after: null })),
+  };
+}
+
+function jobView(w: World, j: JobState): LearningJob {
+  const iso = (v: number | string) => (typeof v === 'number' ? new Date(v).toISOString() : v);
+  const b = j.batch === null ? null : j.synthetic ? jobBatch(w, j) : buildBatch(w, w.batches.find((x) => x.id === j.batch)!);
+  const last = b?.rounds.at(-1);
+  return {
+    key: j.batch === null ? `story:${j.cid}` : `batch:${j.batch}`,
+    clarification_id: j.cid,
+    story_title: j.title,
+    adjustments: j.adjustments,
+    status: j.status,
+    due_at: j.due === null ? null : iso(j.due),
+    batch_id: j.batch,
+    base_version: b?.base_version ?? null,
+    merged_version: b?.merged_version ?? null,
+    pass_rate: last && (j.status === 'merged' || j.status === 'abandoned') ? { before: last.baseline_pass_rate, after: last.pass_rate } : null,
+    created_at: iso(j.created),
+  };
+}
+
+const httpError = (status: number, message: string) => Object.assign(new Error(message), { status });
+
 // ---------- the exported source ----------
 
 const notFound = (what: string) => new Error(`${what} not found`);
@@ -829,9 +1016,31 @@ export const loopFixtures: LoopSource & { mode: 'fixtures'; users: readonly stri
   },
   async batch(id: number) {
     const w = worldFor(await currentUser());
+    const job = jobsFor(w).find((j) => j.batch === id);
+    if (job?.synthetic) return jobBatch(w, job);
     const b = w.batches.find((x) => x.id === id);
     if (!b) throw notFound(`batch ${id}`);
-    return buildBatch(w, b);
+    const detail = buildBatch(w, b);
+    if (!job) return detail;
+    return { ...detail, clarification_id: job.cid, story_title: job.title, retests: b.status === 'merged' ? retestsFor(w, b.base, b.merged!) : [] };
+  },
+  async jobs(): Promise<JobsView> {
+    const w = worldFor(await currentUser());
+    const order: Record<JobStatus, number> = { running: 0, queued: 1, waiting: 2, merged: 3, abandoned: 3 };
+    const jobs = jobsFor(w)
+      .map((j) => jobView(w, j))
+      .sort((a, b) => order[a.status] - order[b.status] || (a.status === 'waiting' ? (a.due_at! < b.due_at! ? -1 : 1) : a.created_at < b.created_at ? 1 : -1));
+    return { now: new Date().toISOString(), auto_start_ms: AUTO_START_MS, jobs };
+  },
+  async startJob(clarificationId: number): Promise<ReflectQueued> {
+    const w = worldFor(await currentUser());
+    const states = jobsFor(w);
+    const j = states.find((x) => x.cid === clarificationId && x.status === 'waiting');
+    if (!j) throw httpError(400, 'No unreflected edits for this story');
+    if (states.some((x) => x.status === 'running' || x.status === 'queued')) throw httpError(409, 'A batch is already open');
+    startState(j, Date.now(), states, activeVersion(w));
+    saveJobs(w.name, states);
+    return { batch_id: j.batch!, signal_count: j.adjustments };
   },
   async evals() {
     return buildEvals(worldFor(await currentUser()));

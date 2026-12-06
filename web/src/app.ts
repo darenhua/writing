@@ -2,7 +2,7 @@ import type { ClarificationDetail, Evidence, ResearchEvent, ResearchRun, User } 
 import { FIELDS, FIELD_LABELS, type Field } from '../../src/shared/vocabulary';
 import { mountEditor } from './editor';
 import { core, dataMode, learning, Unauthorized } from './learning/data';
-import { mountEvalsPage } from './loop/index';
+import { mountBatchPage, mountEvalsPage } from './loop/index';
 import '@ui-sdk/web/button';
 import '@ui-sdk/web/separator';
 
@@ -216,6 +216,13 @@ async function evalsPage() {
   mountEvalsPage(document.getElementById('evals')!, learning);
 }
 
+/** /evals/<batch_id>: one learning job's batch and the story it rewrote. */
+async function batchPage(id: number) {
+  const { user } = await core.me();
+  render(`Batch ${id} · Evals · Writing`, `<div id="evals">${loadingState('Loading batch')}</div>`, { user, section: 'evals', wide: true });
+  mountBatchPage(document.getElementById('evals')!, learning, id);
+}
+
 // ---------- markdown (for the report) ----------
 
 function inline(s: string): string {
@@ -395,6 +402,8 @@ async function route() {
     if (path === '/login') return loginPage(safeNext(query.get('next')));
     if (path === '/stories') return await storiesPage();
     if (path === '/research') return await researchListPage();
+    const batch = /^\/(?:dashboard\/)?evals\/(\d+)$/.exec(path);
+    if (batch) return await batchPage(Number(batch[1]));
     if (/^\/(dashboard\/)?evals(\/.*)?$/.test(path)) return await evalsPage();
     const story = /^\/stories\/(\d+)$/.exec(path);
     if (story) return await storyPage(Number(story[1]));

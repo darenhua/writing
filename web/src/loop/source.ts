@@ -3,7 +3,7 @@
 // never knows which one it has. Shapes are the frozen learning-api.ts types.
 
 import type { LoopStageKey } from '../../../src/shared/learning';
-import type { BatchDetail, EvalsView, GenerationDetail, LoopView, PlaybookView, StageTable } from '../../../src/shared/learning-api';
+import type { BatchDetail, EvalsView, GenerationDetail, JobsView, LoopView, PlaybookView, ReflectQueued, StageTable } from '../../../src/shared/learning-api';
 
 export interface LoopSource {
   /** 'fixtures' | 'live', shown in the page's data badge. A function is called on each render. */
@@ -16,6 +16,10 @@ export interface LoopSource {
   generation(id: number): Promise<GenerationDetail>;
   batch(id: number): Promise<BatchDetail>;
   evals(): Promise<EvalsView>;
+  /** One learning job per confirmed story with edits. */
+  jobs(): Promise<JobsView>;
+  /** Starts a waiting job now. Rejects with `status` 409 when a batch is already open. */
+  startJob(clarificationId: number): Promise<ReflectQueued>;
 }
 
 export const sourceMode = (s: LoopSource): string =>

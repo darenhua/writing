@@ -5,6 +5,7 @@ import type {
   EditRequest,
   EvalsView,
   GenerationDetail,
+  JobsView,
   LoopView,
   PlaybookView,
   ReflectQueued,
@@ -135,6 +136,9 @@ export const learning = {
   generation: (id: number) => call<GenerationDetail>(`${L}/generations/${id}${asUser()}`, {}, () => lf().generation(id)),
   batch: (id: number) => call<BatchDetail>(`${L}/batches/${id}${asUser()}`, {}, () => lf().batch(id)),
   evals: () => call<EvalsView>(`${L}/evals${asUser()}`, {}, () => lf().evals()),
+  jobs: () => call<JobsView>(`${L}/jobs${asUser()}`, {}, () => lf().jobs()),
+  startJob: (clarificationId: number) =>
+    call<ReflectQueued>(`${L}/jobs/${clarificationId}/start${asUser()}`, post({}), () => lf().startJob(clarificationId)),
   rollback: (toVersionId: number) =>
     call<PlaybookView>(`${L}/playbook/rollback`, post({ to_version_id: toVersionId } satisfies RollbackRequest), () => lf().playbook()),
 };
