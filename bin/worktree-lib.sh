@@ -35,7 +35,7 @@ load_instance() {
     # shellcheck disable=SC1091
     source "$path/.worktree-instance"
     WORKTREE_PATH="$path"
-    API_PORT="${API_PORT:-$DASHBOARD_PORT}"
+    API_PORT="${API_PORT:-$((4170 + INSTANCE_ID))}" # slots created before the backend split
     DATABASE_NAME="${DATABASE_NAME:-writing_slot$INSTANCE_ID}"
     MCP_URL="http://127.0.0.1:${API_PORT}/mcp"
 }
