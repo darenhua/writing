@@ -1,12 +1,14 @@
 node_modules
 .mastra
 dist
+web/dist
 .env
 *.db
 
 # Per-worktree slot metadata (bin/create_worktree.sh)
 .worktree-instance
 .worktree-banner
+CLAUDE.local.md
 
 # Terraform
 infra/.terraform/
@@ -15,7 +17,7 @@ infra/tfplan
 infra/plan.txt
 infra/summary*.txt
 
-# Local SQLite data and session secret
+# Local session secret
 data
 
 # Local Claude Code settings (plugin installs)
