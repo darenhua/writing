@@ -92,11 +92,7 @@ class LoopToolbar extends WrElement<LoopToolbarData> {
         </ui-combobox>`
       : '';
     return `<div class="bar">
-      <h1>Evals <small>${esc(d.user)}’s playbook</small></h1>
-      <div class="controls">
-        ${switcher}
-        <span class="badge ${esc(d.mode)}">data: ${esc(d.mode)}</span>
-      </div>
+      <div class="controls" style="margin-left:auto">${switcher}</div>
     </div>`;
   }
 

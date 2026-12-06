@@ -84,8 +84,6 @@ export function mountEvalsPage(el: HTMLElement, source: LoopSource = loopFixture
   if (main) main.style.maxWidth = '1240px';
   el.innerHTML = `<div class="wr-evals">
     <wr-loop-toolbar></wr-loop-toolbar>
-    <p class="intro">The writer drafts each sentence from your playbook and Jev scores it. Your edits show what you prefer.
-      Reflection turns them into a better playbook, and your unit evals decide whether to keep it. Click a stage.</p>
     <div class="hero">
       <wr-loop-ring></wr-loop-ring>
       <div class="side">

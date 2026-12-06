@@ -92,7 +92,6 @@ function render(title: string, body: string, opts: { user?: User | null; section
         <span class="who" title="${esc(opts.user.username)}">${esc(opts.user.username)}</span>
         <ui-button pending-announcement="Logging out"><button class="btn" id="logout">Log out</button></ui-button></div>`
     : `<a class="btn primary block" href="/login?next=${next}">Log in</a>`;
-  const badge = dataMode() === 'fixtures' ? '<span class="badge" title="No backend route: per-user dummy data">data: fixtures</span>' : '';
   app.innerHTML = `<div class="layout">
     <aside class="sidebar">
       <a class="brand" href="${keepQ('/stories')}"><span class="brand-mark" aria-hidden="true">W</span>Writing</a>
@@ -101,7 +100,7 @@ function render(title: string, body: string, opts: { user?: User | null; section
         'Research',
         'research',
       )}${link('/evals', 'Evals', 'evals')}</ul></nav>
-      <div class="sidebar-foot">${badge}<ui-separator></ui-separator>${account}</div>
+      <div class="sidebar-foot"><ui-separator></ui-separator>${account}</div>
     </aside>
     <main${opts.wide ? ' class="wide"' : ''}><div class="page">${body}</div></main></div>`;
   app.querySelector('ui-button')?.addEventListener('action', (e) => {

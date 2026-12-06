@@ -242,10 +242,8 @@ class LoopRing extends WrElement<LoopRingData> {
         ${comets}
       </svg>
       <div class="center">
-        <span class="eyebrow">How it improves</span>
         <span class="user">${esc(d.user)}</span>
         <span class="sub">${esc(policy?.headline ?? '')}</span>
-        <span class="hint">Hover a stage to preview it</span>
       </div>
       <nav aria-label="Stages">${nodes}</nav>
     </div>`;
