@@ -1,0 +1,9 @@
+// The domain layer: the database and every operation on it. The REST API, the
+// MCP server, the research agent and the scripts call only these.
+export * from './users';
+export * from './clarifications';
+export * from './research';
+export * from './turns';
+export * from './clarify';
+export { dataDir } from './data-dir';
+export { closeDatabase, ready } from './db/client';

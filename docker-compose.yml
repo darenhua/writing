@@ -1,0 +1,21 @@
+# Local Postgres for the main checkout and every worktree slot. Each checkout
+# gets its own database (writing_main, writing_slotN) in this one container.
+# The project name is pinned: every worktree carries a copy of this file, and an
+# unpinned name would come from the directory and split the container.
+name: writing
+services:
+  postgres:
+    image: postgres:17 # RDS is pg17
+    environment:
+      POSTGRES_USER: writing
+      POSTGRES_PASSWORD: writing
+      POSTGRES_DB: writing_main
+    ports: ['127.0.0.1:55440:5432']
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'writing']
+      interval: 2s
+      retries: 30
+    restart: unless-stopped
+volumes:
+  pgdata: {}
