@@ -1,6 +1,6 @@
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
-import { FIELDS, countRounds, findClarification, getResearchLog, listClarifications, setResearchStatus, updateClarification } from '../db';
+import { FIELDS, countRounds, findClarification, getResearchLog, listClarifications, setResearchStatus, updateClarification } from '../../domain';
 import { MAX_ADVISOR_CALLS, consultAdvisor } from './advisor';
 
 /** Rounds of questions before the agent must finish with what it has. */

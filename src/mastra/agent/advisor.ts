@@ -1,5 +1,5 @@
 import { Agent } from '@mastra/core/agent';
-import { FIELDS, type Clarification, type ResearchLog } from '../db';
+import { FIELDS, type Clarification, type ResearchLog } from '../../domain';
 import { MASTER_MODEL, geminiProviderOptions, modelList } from './model';
 
 // The advisor is pure thinking. The fast loop agent (clarifier.ts) does the info-gathering

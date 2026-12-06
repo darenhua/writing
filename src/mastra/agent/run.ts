@@ -10,20 +10,15 @@ import {
   type Field,
   type Research,
   type ResearchLog,
-} from '../db';
+  type TurnResult,
+} from '../../domain';
 import { renderResearchLog } from './advisor';
 import { clarifier } from './clarifier';
 import { loopProviderOptions } from './model';
 import { CTX, MAX_ROUNDS } from './tools';
 
 export { MAX_ROUNDS };
-
-
-export type Question = { id: number; question: string; field: Field | null };
-export type TurnResult =
-  | { status: 'needs_answers'; questions: Question[]; round: number; max_rounds: number }
-  | { status: 'complete'; report: string; fields: Record<Field, string | null> }
-  | { status: 'failed'; error: string };
+export type { TurnResult };
 
 const isField = (v: unknown): v is Field => typeof v === 'string' && (FIELDS as readonly string[]).includes(v);
 
@@ -84,7 +79,8 @@ async function logStep(researchId: number, step: any) {
 /**
  * Runs one turn of the master agent on a research run and reports what it
  * wants next. The whole conversation lives in the database, so each turn is
- * stateless.
+ * stateless. The backend's turn worker (src/worker.ts) calls it; MCP requests
+ * only queue turns.
  */
 export async function runTurn(userId: number, research: Research): Promise<TurnResult> {
   const c = await findClarification(userId, research.clarification_id);
